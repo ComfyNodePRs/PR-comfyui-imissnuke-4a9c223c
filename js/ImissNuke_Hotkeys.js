@@ -100,7 +100,9 @@
 		nukeLinesEnabled: true,
 		lineColorMode: 'original',     // 'original' (slot type colors) | 'nukeDark'
 		nukeGroupsEnabled: false,      // false = ComfyUI draws its own groups, untouched
-		blockOutputDropSearch: false   // true = an output wire dropped on empty canvas opens nothing
+		blockOutputDropSearch: false,  // true = an output wire dropped on empty canvas opens nothing
+		canvasTone: 'off',             // 'off' (the ComfyUI theme) | 'graphite' | 'slate' | 'plum'
+		canvasLevel: 35                // 0..100, how light the tone is (35 ≈ ComfyUI's own dark)
 	};
 
 	const FIXED = {
@@ -1561,6 +1563,7 @@
 
 			ImissNukeUI.init();
 			ImissNukeUI.updateTopBarState();
+			IN_CANVAS.boot();
 			if (window.NukePipeRenderer) window.NukePipeRenderer.init(typeof app !== 'undefined' ? app.canvas : null);
 			NukeBackdropManager.init();
 			ImissNukeManager.setupAutoConnectOnAdd();
@@ -6295,6 +6298,7 @@
 		keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
 		pipes: '<circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M7 6h4l2 2v8l2 2h2"/>',
 		nodeHead: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M6 6.5h6"/>',
+		canvasBg: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8.5 8.5h.01M12 8.5h.01M15.5 8.5h.01M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 15.5h.01M12 15.5h.01M15.5 15.5h.01"/>',
 		palette: '<circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.8 1.6-1.7 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1a1.6 1.6 0 0 1 1.6-1.7h2c3 0 5.6-2.5 5.6-5.6C22 6 17.5 2 12 2z"/>',
 		group: '<rect x="3" y="4" width="18" height="16" rx="2" stroke-dasharray="3 2.6"/><path d="M3 9h18"/>',
 		searchOff: '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="7" y1="7" x2="15" y2="15"/>',
@@ -6635,6 +6639,80 @@
 		return { added, pick: pick || added[0] || null };
 	}
 
+	/* =====================================================================
+	 * CANVAS — el fondo del grafo (v2.5)
+	 * Jorge: "cambiar el color del background… algo chido y elegante…
+	 * slider de intensidad… tres colores base… que no sea overwhelming".
+	 * Tres tonos y qué tan claro; Off = el del tema de ComfyUI, intacto.
+	 * ⚑ LiteGraph lee `clear_background_color` en cada dibujo del fondo y la
+	 *   paleta de ComfyUI lo reescribe al cambiar de tema: un accessor en
+	 *   app.canvas deja que el tema escriba (se guarda) y devuelve el nuestro
+	 *   mientras haya tono. Con zoom ≥ 1.5 LiteGraph no pinta el fondo y se
+	 *   ve el <canvas> mismo: también lleva el color.
+	 * ⚑ Sigue al master como las pipes: ImissNuke off = ComfyUI tal cual.
+	 * ===================================================================== */
+	const IN_CANVAS = {
+		tones: [
+			{ id: 'graphite', name: 'Graphite', h: 0, s: 0 },
+			{ id: 'slate', name: 'Slate', h: 218, s: 0.18 },
+			{ id: 'plum', name: 'Plum', h: 285, s: 0.16 }   // the purple of the N
+		],
+		lo: 0.04, hi: 0.30,   // lightness at 0 and at 100
+		tone(id) { return this.tones.find(t => t.id === id) || null; },
+		color(id, level) {
+			const t = this.tone(id);
+			if (!t) return '';
+			const v = Math.max(0, Math.min(100, Number(level) || 0)) / 100;
+			const l = this.lo + (this.hi - this.lo) * v, s = t.s, h = t.h;
+			const a = s * Math.min(l, 1 - l);
+			const f = (n) => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+			return '#' + [f(0), f(8), f(4)].map(x => Math.round(x * 255).toString(16).padStart(2, '0')).join('');
+		},
+		current() {
+			return config.masterEnabled === false ? '' : this.color(config.canvasTone, config.canvasLevel);
+		},
+		// a swatch: the real color at the bottom, a lighter sheen of the same
+		// tone on top, so the three hues read even when the canvas is very dark
+		swatch(id, level) {
+			return `--sw:${this.color(id, level)};--sw2:${this.color(id, Math.min(100, (Number(level) || 0) + 55))}`;
+		},
+		apply() {
+			const c = (typeof app !== 'undefined') && app.canvas;
+			if (!c) return;
+			if (!c.__inBg) {
+				let theme = c.clear_background_color;
+				try {
+					Object.defineProperty(c, 'clear_background_color', {
+						configurable: true, enumerable: true,
+						get: () => IN_CANVAS.current() || theme,
+						set: (v) => { theme = v; }
+					});
+					c.__inBg = true;
+				} catch (e) { return; }
+			}
+			const col = this.current();
+			try {
+				if (c.canvas && (col || c.__inBgCss)) {
+					c.canvas.style.backgroundColor = col;
+					c.__inBgCss = !!col;
+				}
+			} catch (e) {}
+			try { c.dirty_bgcanvas = true; c.setDirty(true, true); } catch (e) {}
+		},
+		// At startup: ImissNuke often starts before the canvas exists (and
+		// without ComfyUI's setup()), so wait for it, up to 30 s
+		boot() {
+			if (this._boot) return;
+			this._boot = true;
+			let n = 0;
+			const tick = () => {
+				if (typeof app !== 'undefined' && app.canvas) { this.apply(); return; }
+				if (++n < 120) setTimeout(tick, 250);
+			};
+			tick();
+		}
+	};
+
 	class ImissNukeUI {
 		static isOpen() {
 			const m = document.getElementById('imissnuke-modal');
@@ -6702,6 +6780,7 @@
 
 		static refreshCanvas() {
 			if (typeof app === 'undefined' || !app.canvas) return;
+			IN_CANVAS.apply();
 			try {
 				app.canvas.dirty_bgcanvas = true;
 				app.canvas.dirty_canvas = true;
@@ -6917,6 +6996,8 @@
 				{ key: 'nodeColorStyle', icon: 'nodeHead', label: 'Node Color', kind: 'style',
 					opts: ['header', 'full'], names: ['Header Only', 'Full'],
 					tip: 'Colored title over a dark body, or the whole node. Moves this graph.' },
+				{ key: 'canvasTone', icon: 'canvasBg', label: 'Canvas', kind: 'canvas',
+					tip: 'Graphite, Slate or Plum, and how light. Off: the ComfyUI theme.' },
 				{ key: 'nukeGroupsEnabled', icon: 'group', label: 'Backdrops', kind: 'toggle',
 					tip: 'Groups as Nuke backdrops, with run / bypass / mute buttons.' },
 				{ key: 'blockOutputDropSearch', icon: 'searchOff', label: 'Output Drop', kind: 'toggle',
@@ -6988,6 +7069,21 @@
 #imissnuke-modal .in-dots i{width:5px;height:5px;border-radius:50%;background:#4a4a4a}
 #imissnuke-modal .in-dots i.on{background:#64a8f0}
 #imissnuke-modal .in-fold{min-width:168px;justify-content:space-between}
+#imissnuke-modal .in-cv{display:flex;flex-direction:column;gap:6px}
+#imissnuke-modal .in-sws{display:flex;align-items:center;gap:9px;min-height:30px}
+#imissnuke-modal .in-sw{position:relative;flex:none;width:22px;height:22px;margin:0;padding:0;border-radius:50%;border:1px solid rgba(255,255,255,.16);background:linear-gradient(160deg,var(--sw2,transparent) 0%,var(--sw,transparent) 72%);box-shadow:inset 0 1px 0 rgba(255,255,255,.07);cursor:pointer;transition:transform .12s ease,box-shadow .12s ease,border-color .12s ease}
+#imissnuke-modal .in-sw:hover{transform:scale(1.1);border-color:rgba(255,255,255,.32)}
+#imissnuke-modal .in-sw.on{border-color:transparent;box-shadow:0 0 0 2px var(--p-content-background,var(--comfy-menu-bg,#222222)),0 0 0 3.5px #5c94f0}
+#imissnuke-modal .in-sw.none{border-style:dashed;border-color:#5a5a5a}
+#imissnuke-modal .in-sw.none::after{content:"";position:absolute;left:50%;top:3px;bottom:3px;width:1.5px;margin-left:-.75px;background:#7a7a7a;border-radius:1px;transform:rotate(45deg)}
+#imissnuke-modal .in-sw.none.on{border-style:solid;border-color:transparent}
+#imissnuke-modal .in-cv-n{margin-left:3px;font-size:12px;font-weight:500;color:#9a9a9a}
+#imissnuke-modal .in-sl{display:flex;align-items:center;gap:10px;width:168px;padding:2px 0 4px}
+#imissnuke-modal .in-sl input{-webkit-appearance:none;appearance:none;flex:1;min-width:0;height:6px;margin:0;border-radius:3px;border:1px solid rgba(255,255,255,.1);background:linear-gradient(90deg,var(--a),var(--b));outline:none;cursor:pointer}
+#imissnuke-modal .in-sl input::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:14px;height:14px;border-radius:50%;background:#f2f2f2;border:2px solid #1c1c1c;box-shadow:0 1px 4px rgba(0,0,0,.55);transition:transform .1s ease}
+#imissnuke-modal .in-sl input:hover::-webkit-slider-thumb,#imissnuke-modal .in-sl input:focus-visible::-webkit-slider-thumb{transform:scale(1.15)}
+#imissnuke-modal .in-sl input::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:#f2f2f2;border:2px solid #1c1c1c;box-shadow:0 1px 4px rgba(0,0,0,.55)}
+#imissnuke-modal .in-sl-v{min-width:22px;text-align:right;font:500 10.5px/1 "JetBrains Mono",ui-monospace,Consolas,monospace;color:#8a8a8a}
 #imissnuke-modal .in-off{opacity:.38;pointer-events:none;filter:grayscale(.6)}
 #imissnuke-modal .in-btns{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 #imissnuke-modal .in-in{width:168px;font:500 12.5px/1.2 Inter,system-ui,sans-serif;color:#e6e6e6;background:#111111;border:1px solid #3a3a3a;border-radius:6px;padding:6px 8px;outline:none}
@@ -7016,6 +7112,23 @@
 		}
 
 		static control(r) {
+			// Canvas: Off + three tones, each swatch shown at the level in use;
+			// the slider (only with a tone on) runs that tone dark → light
+			if (r.kind === 'canvas') {
+				const cur = IN_CANVAS.tone(config.canvasTone), lv = config.canvasLevel;
+				const sw = (id, name, bg) => `<button type="button" class="in-sw${(cur ? cur.id : 'off') === id ? ' on' : ''}${bg ? '' : ' none'}"`
+					+ ` data-in-tone="${id}" data-in-tip="${name}" aria-label="${name}"${bg ? ` style="${bg}"` : ''}></button>`;
+				return `<div class="in-cv">`
+					+ `<div class="in-sws">${sw('off', 'Off · the ComfyUI theme', '')}`
+						+ IN_CANVAS.tones.map(t => sw(t.id, t.name, IN_CANVAS.swatch(t.id, lv))).join('')
+						// the tone's name only while one is on: Off is the slashed swatch
+						// (the folded panel stays under SM's 330-character rule)
+						+ (cur ? `<span class="in-cv-n">${cur.name}</span>` : '') + `</div>`
+					+ (cur ? `<div class="in-sl"><input type="range" min="0" max="100" step="1" value="${lv}" data-in-level aria-label="How light"`
+						+ ` style="--a:${IN_CANVAS.color(cur.id, 0)};--b:${IN_CANVAS.color(cur.id, 100)}">`
+						+ `<span class="in-sl-v">${lv}</span></div>` : '')
+					+ `</div>`;
+			}
 			if (r.kind === 'cycle' || r.kind === 'style') {
 				const i = r.kind === 'style'
 					? (ImissNukeColorPicker.headerOnly() ? 0 : 1)
@@ -7161,6 +7274,33 @@
 			modal.querySelectorAll('[data-in-style]').forEach(b => {
 				b.onclick = () => ImissNukeUI.colorStyle(ImissNukeColorPicker.headerOnly() ? 'full' : 'header');
 			});
+			modal.querySelectorAll('[data-in-tone]').forEach(b => {
+				b.onclick = () => {
+					config.canvasTone = b.getAttribute('data-in-tone');
+					ImissNukeUI.changed('canvasTone');
+				};
+			});
+			const lvl = $('[data-in-level]');
+			if (lvl) {
+				// live while dragging: the canvas, the swatches and the number;
+				// saved (and the preset's "· changed") on release
+				lvl.oninput = () => {
+					config.canvasLevel = Math.round(+lvl.value);
+					IN_CANVAS.apply();
+					modal.querySelectorAll('[data-in-tone]').forEach(s => {
+						const id = s.getAttribute('data-in-tone');
+						if (IN_CANVAS.tone(id)) s.setAttribute('style', IN_CANVAS.swatch(id, config.canvasLevel));
+					});
+					const v = modal.querySelector('.in-sl-v');
+					if (v) v.textContent = String(config.canvasLevel);
+				};
+				lvl.onchange = () => {
+					const kept = document.activeElement === lvl;
+					ImissNukeUI.changed('canvasLevel');
+					const n = kept && modal.querySelector('[data-in-level]');
+					if (n) n.focus();
+				};
+			}
 			const kb = $('[data-in-keys]');
 			if (kb) {
 				kb.onclick = () => {
@@ -7458,6 +7598,7 @@
 			ImissNukeManager.init();
 			if (typeof app !== 'undefined' && app.canvas) {
 				ImissNukeManager.syncComfyNavigationMode(config.lmbBoxSelect);
+				IN_CANVAS.apply();
 			}
 		}
 	};
@@ -7469,6 +7610,7 @@
 			}
 			if (app.canvas) {
 				ImissNukeManager.init();
+				IN_CANVAS.apply();
 			}
 		} catch (e) {
 			console.warn('[ImissNuke] Error registering extension:', e);
