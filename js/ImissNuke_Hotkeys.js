@@ -6321,6 +6321,36 @@
 	 */
 	const IN_TAB_KEY = 'imissnuke-tab-memory';
 
+	/* ⚑ v2.8.0 — lo mismo que el buscador del Hotbox (Jorge: "para que queden
+	   iguales y tengan los mismos features"). Las formas cortas que la gente
+	   escribe, y qué nodos van primero después de cada tipo de salida. Las dos
+	   tablas son copia de las del Hotbox (NS_ABBR, CURATED_BY_SLOT): si una
+	   cambia allá, cámbiala aquí. */
+	const IN_TAB_ABBR = {
+		img: 'image', imgs: 'images', vid: 'video', vids: 'videos', txt: 'text', ckpt: 'checkpoint', cn: 'controlnet',
+		cond: 'conditioning', lat: 'latent', msk: 'mask', i2v: 'image to video', t2v: 'text to video', t2i: 'text to image',
+		i2i: 'image to image', v2v: 'video to video', flf: 'first last frame', tts: 'text to speech'
+	};
+	const IN_TAB_PICKS = {
+		MODEL: ['KSampler', 'LoraLoader', 'LoraLoaderModelOnly', 'KSamplerAdvanced', 'SamplerCustomAdvanced', 'ModelSamplingSD3', 'ModelSamplingFlux', 'CFGGuider', 'BasicGuider', 'FreeU_V2', 'PatchModelAddDownscale', 'ModelMergeSimple'],
+		CLIP: ['CLIPTextEncode', 'LoraLoader', 'CLIPSetLastLayer', 'CLIPTextEncodeSDXL', 'CLIPTextEncodeFlux', 'ConditioningZeroOut'],
+		VAE: ['VAEDecode', 'VAEEncode', 'VAEDecodeTiled', 'VAEEncodeTiled', 'InpaintModelConditioning'],
+		CONDITIONING: ['KSampler', 'ControlNetApplyAdvanced', 'ConditioningCombine', 'ConditioningConcat', 'FluxGuidance', 'KSamplerAdvanced', 'ConditioningSetArea', 'ConditioningSetMask', 'ConditioningZeroOut', 'InpaintModelConditioning', 'CFGGuider', 'BasicGuider'],
+		LATENT: ['VAEDecode', 'KSampler', 'LatentUpscale', 'LatentUpscaleBy', 'KSamplerAdvanced', 'SetLatentNoiseMask', 'VAEDecodeTiled', 'LatentComposite', 'RepeatLatentBatch'],
+		IMAGE: ['PreviewImage', 'SaveImage', 'VAEEncode', 'ImageScale', 'ImageScaleBy', 'ImageInvert', 'ImageBatch', 'ImagePadForOutpaint', 'CLIPVisionEncode', 'ControlNetApplyAdvanced'],
+		MASK: ['MaskToImage', 'InvertMask', 'FeatherMask', 'GrowMask', 'SolidMask', 'SetLatentNoiseMask', 'InpaintModelConditioning', 'MaskComposite'],
+		VIDEO: ['SaveVideo', 'GetVideoComponents', 'CreateVideo', 'VHS_VideoCombine'],
+		AUDIO: ['SaveAudio', 'PreviewAudio'],
+		CONTROL_NET: ['ControlNetApplyAdvanced', 'ControlNetApply'],
+		CLIP_VISION: ['CLIPVisionEncode', 'unCLIPConditioning'],
+		STYLE_MODEL: ['StyleModelApply'],
+		UPSCALE_MODEL: ['ImageUpscaleWithModel'],
+		SIGMAS: ['SamplerCustomAdvanced', 'SamplerCustom', 'SplitSigmas'],
+		SAMPLER: ['SamplerCustomAdvanced', 'SamplerCustom'],
+		GUIDER: ['SamplerCustomAdvanced'],
+		NOISE: ['SamplerCustomAdvanced']
+	};
+
 	class ImissNukeTabMenu {
 		// ---- memoria: ★, cuántas veces, cuándo, y qué después de qué ----
 		static mem() {
@@ -6444,8 +6474,26 @@
 				}
 				const alias = Array.isArray(d.search_aliases) ? d.search_aliases.join(' | ') : '';
 				const words = ImissNukeTabMenu.words(name);
+				// what it takes in: the slot chip, and Suggested for <type>
+				const ins = new Set(), req = new Set();
+				const grab = (grp, must) => {
+					if (!grp || typeof grp !== 'object') return;
+					for (const k in grp) {
+						const sp = grp[k];
+						const t = Array.isArray(sp) ? sp[0] : sp;
+						if (typeof t !== 'string' || !t) continue;
+						const T = t.toUpperCase();
+						ins.add(T);
+						if (must) req.add(T);
+					}
+				};
+				const di = (d.input && typeof d.input === 'object') ? d.input : {};
+				grab(di.required, true);
+				grab(di.optional, false);
 				out.push({
-					type, name, cat, pack, words,
+					type, name, cat, pack, words, ins, req,
+					tw: ImissNukeTabMenu.typoWords(name, type, words),
+					api: !!(d.api_node || /^api node/i.test(cat)),
 					lname: name.toLowerCase(),
 					ltype: type.toLowerCase(),
 					flat: words.join(''),
@@ -6472,7 +6520,15 @@
 					const word = words[w];
 					let n = 0;
 					while (n < word.length && qi + n < q.length && word[n] === q[qi + n]) n++;
-					for (let k = n; k >= 1 && !ok; k--) ok = go(qi + k, w + 1);
+					for (let k = n; k >= 1 && !ok; k--) {
+						/* ⚑ v2.8.0 — la regla del Hotbox (25d4428). De cada palabra se
+						   toman hasta cuatro letras o la palabra entera; de la última,
+						   las que se escribieron. Cinco letras de una palabra sin
+						   terminar y luego otra ("sampl"+"r", "previ"+"w") no son
+						   iniciales: es una errata, y cae a la coincidencia floja. */
+						if (k > 4 && k < word.length && qi + k < q.length) continue;
+						ok = go(qi + k, w + 1);
+					}
 				}
 				memo.set(key, ok);
 				return ok;
@@ -6484,6 +6540,64 @@
 			let j = 0;
 			for (let i = 0; i < s.length && j < q.length; i++) if (s[i] === q[j]) j++;
 			return j === q.length;
+		}
+
+		// ---- una errata: "previw", "imgae", "ksamplr" ----
+		// The words a typo is checked against: the name's and the type's, whole
+		// ("ksampler") and split ("k", "sampler")
+		static typoWords(name, type, words) {
+			const out = new Set(words);
+			for (const s of [name, type]) {
+				for (const w of String(s).toLowerCase().split(/[^a-z0-9]+/)) if (w) out.add(w);
+			}
+			for (const w of ImissNukeTabMenu.words(type)) out.add(w);
+			return Array.from(out);
+		}
+
+		// one letter changed, added, dropped, or two neighbours swapped
+		static near1(a, b) {
+			if (a === b) return true;
+			const la = a.length, lb = b.length;
+			if (Math.abs(la - lb) > 1) return false;
+			let i = 0;
+			while (i < la && i < lb && a[i] === b[i]) i++;
+			if (la === lb) {
+				return a.slice(i + 1) === b.slice(i + 1)
+					|| (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+			}
+			return la > lb ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+		}
+
+		// every word typed starts a word of the name, one of them (4 letters
+		// or more) with a typo
+		static typo(toks, words) {
+			if (!words) return false;
+			let fuzzy = false;
+			for (const k of toks) {
+				let ok = false;
+				for (let j = 0; j < words.length && !ok; j++) {
+					const w = words[j];
+					if (w.indexOf(k) === 0) ok = true;
+					else if (k.length >= 4 && (ImissNukeTabMenu.near1(k, w) || ImissNukeTabMenu.near1(k, w.slice(0, k.length))
+						|| ImissNukeTabMenu.near1(k, w.slice(0, k.length + 1)) || ImissNukeTabMenu.near1(k, w.slice(0, k.length - 1)))) ok = fuzzy = true;
+				}
+				if (!ok) return false;
+			}
+			return fuzzy;
+		}
+
+		// what was typed, and once more with its short forms spelled out
+		static queries(q) {
+			const out = [[q, q.replace(/ /g, ''), q.split(' ')]];
+			const full = q.split(' ').map(k => IN_TAB_ABBR[k] || k).join(' ');
+			if (full !== q) out.push([full, full.replace(/ /g, ''), full.split(' ')]);
+			return out;
+		}
+
+		static score(e, vars) {
+			let t = 0;
+			for (const v of vars) t = Math.max(t, ImissNukeTabMenu.text(e, v[0], v[1], v[2]));
+			return t;
 		}
 
 		static text(e, q, qs, toks) {
@@ -6500,6 +6614,8 @@
 			if (e.ltype.indexOf(qs) >= 0) return 290;
 			if (toks.length > 1 && toks.every(t => e.hay.indexOf(t) >= 0)) return 270;
 			if (e.hay.indexOf(q) >= 0) return 140;
+			// a typo is a loose match: a star or your use lifts it only a quarter
+			if (qs.length >= 4 && ImissNukeTabMenu.typo(toks, e.tw)) return 100;
 			if (qs.length >= 3 && ImissNukeTabMenu.subseq(e.flat, qs)) return 60;
 			return 0;
 		}
@@ -6514,6 +6630,23 @@
 			if (c) b += 120 * Math.log2(1 + c);
 			if (st.inGraph.has(e.type)) b += 30;
 			return b;
+		}
+
+		// it takes what the node you are on gives
+		static fits(e, st) {
+			return (st.outs && st.outs.length && e.ins && st.outs.some(o => e.ins.has(o))) ? 1 : 0;
+		}
+
+		/* How much people use each node: ComfyUI's frontend ships it as
+		   assets/sorted-custom-node-map.json, and its own search sorts by it.
+		   Only to choose between matches that are otherwise equal. */
+		static loadFreq() {
+			if (ImissNukeTabMenu._freqP) return ImissNukeTabMenu._freqP;
+			ImissNukeTabMenu._freqP = fetch('assets/sorted-custom-node-map.json')
+				.then(r => (r && r.ok) ? r.json() : {})
+				.catch(() => ({}))
+				.then(m => { ImissNukeTabMenu._freq = (m && typeof m === 'object' && !Array.isArray(m)) ? m : {}; });
+			return ImissNukeTabMenu._freqP;
 		}
 
 		/* El catch. Lo que tú creaste con Tab después de un nodo de este tipo
@@ -6542,21 +6675,29 @@
 		}
 
 		static rank(st) {
+			if (st.tab === 'subs') return ImissNukeTabMenu.rankSubs(st);
 			const q = st.q.trim().toLowerCase().replace(/\s+/g, ' ');
 			if (!q) return ImissNukeTabMenu.suggest(st);
-			const qs = q.replace(/ /g, '');
-			const toks = q.split(' ');
+			const vars = ImissNukeTabMenu.queries(q);
 			const hits = [];
 			for (const e of st.cat) {
-				const t = ImissNukeTabMenu.text(e, q, qs, toks);
+				const t = ImissNukeTabMenu.score(e, vars);
 				if (!t) continue;
 				const b = ImissNukeTabMenu.boost(e, st);
 				// ⚑ Una coincidencia floja no sube hasta arriba sólo por ★ o por uso
 				hits.push({ e, s: t + (t >= 270 ? b : b * 0.25) });
 			}
 			const last = st.m.last;
+			const fr = ImissNukeTabMenu._freq || {};
+			const fit = ImissNukeTabMenu.fits;
+			// equal matches: the last one you made, ComfyUI's own before a
+			// pack's, the ones that take this node's outputs, the ones people
+			// use most, the shorter name (the Hotbox's order)
 			hits.sort((a, b) => (b.s - a.s)
 				|| ((+last[b.e.type] || 0) - (+last[a.e.type] || 0))
+				|| ((a.e.pack ? 1 : 0) - (b.e.pack ? 1 : 0))
+				|| (fit(b.e, st) - fit(a.e, st))
+				|| ((+fr[b.e.type] || 0) - (+fr[a.e.type] || 0))
 				|| (a.e.name.length - b.e.name.length));
 			return hits.slice(0, 60);
 		}
@@ -6574,9 +6715,196 @@
 			Object.keys(st.ctx).sort((a, b) => (st.ctx[b] - st.ctx[a]) || (use(b) - use(a)))
 				.slice(0, 6).forEach(t => add(t, 'ctx'));
 			m.fav.slice().sort((a, b) => use(b) - use(a)).forEach(t => add(t, 'fav'));
-			Object.keys(m.use).sort((a, b) => (use(b) - use(a)) || ((+m.last[b] || 0) - (+m.last[a] || 0)))
+			// (`use` also counts subgraphs, 'subgraph:<id>': those are the Subgraphs tab's)
+			Object.keys(m.use).filter(t => by && by.has(t))
+				.sort((a, b) => (use(b) - use(a)) || ((+m.last[b] || 0) - (+m.last[a] || 0)))
 				.slice(0, 8).forEach(t => add(t, 'use'));
+			ImissNukeTabMenu.picks(st, 12).forEach(t => add(t, 'sug'));
 			return rows;
+		}
+
+		/* Suggested for <type>: what takes the node's outputs. For each output
+		   type the usual ones first (IN_TAB_PICKS), then any node that needs
+		   that type; taken in turns, so MODEL + CLIP suggests for both. API
+		   nodes and the node's own type are left out. As the Hotbox does it. */
+		static picks(st, max) {
+			const outs = st.outs || [];
+			const by = ImissNukeTabMenu._byType;
+			if (!outs.length || !by) return [];
+			const ok = (e) => !!e && !e.api && e.type !== st.srcType;
+			const lists = outs.map(o => {
+				const list = [], seen = new Set();
+				for (const t of (IN_TAB_PICKS[o] || [])) {
+					const e = by.get(t);
+					if (ok(e) && !seen.has(t)) { seen.add(t); list.push(t); }
+				}
+				for (const e of st.cat) {
+					if (list.length >= max * 2) break;
+					if (ok(e) && e.req && e.req.has(o) && !seen.has(e.type)) { seen.add(e.type); list.push(e.type); }
+				}
+				return list;
+			});
+			const out = [], got = new Set();
+			for (let d = 0; d < 20 && out.length < max; d++) {
+				for (const l of lists) {
+					if (out.length >= max) break;
+					const t = l[d];
+					if (t && !got.has(t)) { got.add(t); out.push(t); }
+				}
+			}
+			return out;
+		}
+
+		// the types the node you are on gives, as ComfyUI names them
+		static outsOf(src) {
+			const out = [];
+			try {
+				for (const o of (src && src.outputs) || []) {
+					const t = String((o && o.type) || '').toUpperCase().trim();
+					if (t && t !== '*' && out.indexOf(t) < 0) out.push(t);
+				}
+			} catch (e) {}
+			return out;
+		}
+
+		/* ---- Subgraphs: ComfyUI's ready-made ones and the node packs' ----
+		   (`/global_subgraphs`, the same list the Hotbox's Subgraphs tab
+		   shows). One is pasted from its own JSON the first time, the way
+		   ComfyUI pastes one. */
+		static subs() {
+			if (ImissNukeTabMenu._subsP) return ImissNukeTabMenu._subsP;
+			ImissNukeTabMenu._subsP = inFetch('/global_subgraphs')
+				.then(r => (r && r.ok) ? r.json() : {})
+				.catch(() => ({}))
+				.then(all => {
+					const out = [];
+					if (all && typeof all === 'object') {
+						for (const id of Object.keys(all)) {
+							const it = all[id] || {};
+							const name = String(it.name || it.title || id);
+							const info = (it.info && typeof it.info === 'object') ? it.info : {};
+							const raw = String(info.node_pack || '');
+							const pack = /^comfy[-_ ]?ui$/i.test(raw) ? '' : (raw.replace(/comfy[-_ ]?ui/ig, ' ')
+								.replace(/(^|[-_ ])comfy(?=$|[-_ ])/ig, ' ').replace(/[-_ ]+/g, ' ').trim() || raw);
+							const words = ImissNukeTabMenu.words(name);
+							out.push({
+								id, type: 'subgraph:' + id, name, cat: '', pack, words, sub: true,
+								tw: ImissNukeTabMenu.typoWords(name, '', words),
+								lname: name.toLowerCase(), ltype: name.toLowerCase(), flat: words.join(''),
+								hay: (name + ' | ' + pack).toLowerCase()
+							});
+						}
+					}
+					out.sort((a, b) => a.name.localeCompare(b.name));
+					ImissNukeTabMenu._subs = out;
+					if (!out.length) ImissNukeTabMenu._subsP = null;   // ask again next time
+					return out;
+				});
+			return ImissNukeTabMenu._subsP;
+		}
+
+		static rankSubs(st) {
+			const list = ImissNukeTabMenu._subs || [];
+			const use = (e) => +st.m.use[e.type] || 0;
+			const q = st.q.trim().toLowerCase().replace(/\s+/g, ' ');
+			if (!q) {
+				const mine = list.filter(e => use(e)).sort((a, b) => (use(b) - use(a))
+					|| ((+st.m.last[b.type] || 0) - (+st.m.last[a.type] || 0))).slice(0, 8);
+				const have = new Set(mine);
+				return mine.map(e => ({ e, sec: 'subuse' }))
+					.concat(list.filter(e => !have.has(e)).map(e => ({ e, sec: 'suball' })));
+			}
+			const vars = ImissNukeTabMenu.queries(q);
+			const hits = [];
+			for (const e of list) {
+				const t = ImissNukeTabMenu.score(e, vars);
+				if (t) hits.push({ e, s: t + 85 * Math.log2(1 + use(e)) * (t >= 270 ? 1 : 0.25) });
+			}
+			hits.sort((a, b) => (b.s - a.s) || (a.e.name.length - b.e.name.length));
+			return hits.slice(0, 60);
+		}
+
+		static subData(id) {
+			const memo = ImissNukeTabMenu._subData || (ImissNukeTabMenu._subData = new Map());
+			if (memo.has(id)) return Promise.resolve(memo.get(id));
+			return inFetch('/global_subgraphs/' + encodeURIComponent(id))
+				.then(r => (r && r.ok) ? r.json() : null)
+				.then(it => {
+					let d = it && it.data;
+					if (typeof d === 'string') { try { d = JSON.parse(d); } catch (e) { d = null; } }
+					if (d && Array.isArray(d.nodes)) { memo.set(id, d); return d; }
+					return null;
+				})
+				.catch(() => null);
+		}
+
+		static async paste(e, st) {
+			const data = await ImissNukeTabMenu.subData(e.id);
+			const cv = (typeof app !== 'undefined') ? app.canvas : null;
+			if (!data || !cv || typeof cv._deserializeItems !== 'function') {
+				ImissNukeFind.say(`Could not add ${e.name}`);
+				return null;
+			}
+			// as in create(): the Tab's position and chaining count from here
+			const now = Date.now();
+			if (window.__nukeTabAutoConnectSource) window.__nukeTabAutoConnectTime = now;
+			if (window.__nukeTabDropPos) window.__nukeTabDropTime = now;
+			window.__nukeTabPressAt = now;
+			let at = window.__nukeTabDropPos || st.o.at;
+			if (!at || !isFinite(at[0]) || !isFinite(at[1])) at = (cv.graph_mouse && [cv.graph_mouse[0], cv.graph_mouse[1]]) || [0, 0];
+			/* ⚑ Un solo Ctrl+Z. Pegar ya marca un paso de deshacer, y colocarlo y
+			   encadenarlo marcaba otro: el primer Ctrl+Z sólo lo regresaba a
+			   donde se pegó. Se detiene el registro hasta que todo terminó. */
+			let ct = null;
+			try {
+				const wm = app.extensionManager && app.extensionManager.workflow;
+				ct = wm && wm.activeWorkflow && wm.activeWorkflow.changeTracker;
+				if (ct && typeof ct.beforeChange === 'function' && typeof ct.afterChange === 'function') ct.beforeChange();
+				else ct = null;
+			} catch (err) { ct = null; }
+			/* ⚑ Pegar un subgrafo también da de alta los nodos de ADENTRO, y el
+			   primero se llevaba el encadenado del Tab (y su posición) antes de
+			   que llegara el nodo del subgrafo: quedaba encima, sin cable. Se
+			   guardan mientras se pega y se le dan al nodo del subgrafo después,
+			   por el mismo camino que un nodo del Tab. */
+			const TAB = ['__nukeTabAutoConnectSource', '__nukeTabAutoConnectSlot', '__nukeTabAutoConnectTime',
+				'__nukeTabDropPos', '__nukeTabDropTime', '__nukeTabPressAt'];
+			const held = {};
+			for (const k of TAB) { held[k] = window[k]; window[k] = null; }
+			let res = null;
+			try {
+				res = cv._deserializeItems(JSON.parse(JSON.stringify({
+					nodes: data.nodes || [], links: data.links || [],
+					subgraphs: (data.definitions && data.definitions.subgraphs) || data.subgraphs || []
+				})), { position: [at[0], at[1]] });
+			} catch (err) {
+				console.warn('[ImissNuke] Tab could not paste', e.name, err);
+			}
+			for (const k of TAB) window[k] = held[k];
+			const done = () => {
+				try { if (ct) ct.afterChange(); } catch (err) {}
+				ImissNukeColorPicker.undoMark();
+			};
+			let node = null;
+			try { if (res && res.nodes && res.nodes.values) node = res.nodes.values().next().value || null; } catch (err) {}
+			try { if (!node && res && res.created) node = Array.prototype.find.call(res.created, n => n && n.pos && n.type) || null; } catch (err) {}
+			if (!res) {
+				done();
+				ImissNukeFind.say(`Could not add ${e.name}`);
+				return null;
+			}
+			ImissNukeTabMenu.used(e.type);
+			// placed and wired from the node you were on, as a Tab node is
+			if (node) {
+				try {
+					node.__imissNukeAddedAt = 0;
+					ImissNukeManager.handleNodeAddedForAutoConnect(node);
+				} catch (err) {}
+			}
+			try { if (node && cv.selectNode) cv.selectNode(node); } catch (err) {}
+			try { cv.setDirty(true, true); } catch (err) {}
+			setTimeout(done, 400);
+			return node;
 		}
 
 		// ---- crear ----
@@ -6719,6 +7047,18 @@
 				#imissnuke-tab-menu .in-tab-s:hover { color:#fbbf24; opacity:1; }
 				#imissnuke-tab-menu .in-tab-s.fav { opacity:1; color:#fbbf24; }
 				#imissnuke-tab-menu .in-tab-n { flex:none; padding:8px 8px 4px; color:#a1a1aa; font-size:11.5px; line-height:1.45; }
+				/* v2.8.0: Nodes · Subgraphs, and the slot chip */
+				#imissnuke-tab-menu .in-tab-seg { display:flex; gap:2px; margin:0 0 5px; padding:2px; border-radius:7px;
+					background:rgba(255,255,255,0.05); }
+				#imissnuke-tab-menu .in-tab-seg button { flex:1; height:22px; margin:0; padding:0 6px; border:0; border-radius:5px;
+					background:transparent; color:#a1a1aa; font:inherit; font-size:11.5px; cursor:pointer; }
+				#imissnuke-tab-menu .in-tab-seg button:hover { color:#e4e4e7; }
+				#imissnuke-tab-menu .in-tab-seg button.on { background:rgba(255,255,255,0.12); color:#fff; }
+				#imissnuke-tab-menu .in-tab-k { flex:none; max-width:32%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+					padding:0 4px; border:1px solid rgba(255,255,255,0.16); border-radius:4px; color:#a1a1aa;
+					font-size:9.5px; line-height:14px; letter-spacing:0.03em; }
+				#imissnuke-tab-menu .in-tab-r.k .in-tab-c { max-width:26%; }
+				#imissnuke-tab-menu .in-tab-g { flex:none; width:14px; height:14px; color:#71717a; }
 				#imissnuke-tab-menu .in-tab-f { margin-top:5px; padding:5px 4px 0; border-top:1px solid rgba(255,255,255,0.08);
 					font-size:10px; color:#71717a; }
 			`;
@@ -6742,9 +7082,11 @@
 			const src = o.src || null;
 			const st = {
 				q: '', sel: 0, rows: [], cat, m, inGraph, o, src,
+				tab: 'nodes',                     // 'nodes' | 'subs'
 				fav: new Set(m.fav),
 				srcType: src ? (src.type || src.comfyClass || null) : null,
 				srcName: src ? ImissNukeFind.label(src) : '',
+				outs: ImissNukeTabMenu.outsOf(src),
 				ctx: ImissNukeTabMenu.context(src, g)
 			};
 			ImissNukeTabMenu._st = st;
@@ -6752,12 +7094,18 @@
 
 			const pop = document.createElement('div');
 			pop.id = 'imissnuke-tab-menu';
-			pop.innerHTML = '<input data-tab-q spellcheck="false" autocomplete="off" placeholder="Node name…">'
+			pop.innerHTML = '<div class="in-tab-seg" role="tablist">'
+				+ '<button type="button" role="tab" data-tab-seg="nodes" class="on" aria-selected="true">Nodes</button>'
+				+ '<button type="button" role="tab" data-tab-seg="subs" aria-selected="false">Subgraphs</button></div>'
+				+ '<input data-tab-q spellcheck="false" autocomplete="off" placeholder="Node name…">'
 				+ '<div class="in-tab-list" data-tab-list role="listbox"></div>'
-				+ '<div class="in-tab-f">Enter create · Ctrl+Enter ★ · Esc close</div>';
+				+ '<div class="in-tab-f" data-tab-foot>Enter create · Ctrl+Enter ★ · Esc close</div>';
 			document.body.appendChild(pop);
 			const input = pop.querySelector('[data-tab-q]');
 			const list = pop.querySelector('[data-tab-list]');
+			const seg = pop.querySelector('.in-tab-seg');
+			const foot = pop.querySelector('[data-tab-foot]');
+			const GRAPH_ICO = '<svg class="in-tab-g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><path d="M10 6.5h3.5a2 2 0 0 1 2 2V14"/></svg>';
 
 			// Como el de Nuke: el campo aparece debajo del cursor
 			const place = () => {
@@ -6778,10 +7126,15 @@
 				if (st.sel >= st.rows.length) st.sel = Math.max(0, st.rows.length - 1);
 				list.textContent = '';
 				const q = st.q.trim();
+				const subs = st.tab === 'subs';
 				if (!st.rows.length) {
 					const n = document.createElement('div');
 					n.className = 'in-tab-n';
-					n.textContent = q
+					n.textContent = subs
+						? (!ImissNukeTabMenu._subs ? 'Loading subgraphs…'
+							: !ImissNukeTabMenu._subs.length ? 'No subgraphs found.'
+							: `No subgraph called “${q}”.`)
+						: q
 						? `Nothing called “${q}”. Enter opens ComfyUI’s search.`
 						: 'Type a node name. What you make most, and your ★, rise to the top.';
 					list.appendChild(n);
@@ -6789,13 +7142,17 @@
 				}
 				const mx = Math.log2(1 + maxUse());
 				const lq = q.toLowerCase();
+				const HEAD = {
+					ctx: `After ${st.srcName}`, fav: 'Favorites', use: 'Most used',
+					sug: `Suggested for ${st.outs.join(', ')}`, subuse: 'Most used', suball: 'All subgraphs'
+				};
 				let sec = null;
 				st.rows.forEach((r, i) => {
 					if (!q && r.sec !== sec) {
 						sec = r.sec;
 						const h = document.createElement('div');
 						h.className = 'in-tab-h';
-						h.textContent = sec === 'ctx' ? `After ${st.srcName}` : sec === 'fav' ? 'Favorites' : 'Most used';
+						h.textContent = HEAD[sec] || '';
 						list.appendChild(h);
 					}
 					const e = r.e;
@@ -6803,10 +7160,11 @@
 					row.className = 'in-tab-r' + (i === st.sel ? ' on' : '');
 					row.setAttribute('role', 'option');
 					row.setAttribute('data-tab-i', String(i));
-					row.title = e.type;
+					const u = +m.use[e.type] || 0;
+					row.title = (e.sub ? e.name : e.type) + (e.pack ? ' · from ' + e.pack : ' · ComfyUI')
+						+ (u ? ` · added ${u} ${u === 1 ? 'time' : 'times'}` : '');
 					const w = document.createElement('span');
 					w.className = 'in-tab-w';
-					const u = +m.use[e.type] || 0;
 					w.style.opacity = u ? String(0.3 + 0.7 * Math.log2(1 + u) / mx) : '0';
 					const t = document.createElement('span');
 					t.className = 'in-tab-t';
@@ -6821,13 +7179,33 @@
 					const c = document.createElement('span');
 					c.className = 'in-tab-c';
 					c.textContent = e.pack || e.cat.split('/').pop();
+					if (e.sub) {
+						// a subgraph: its icon, no star (the ★ are for node types)
+						row.insertAdjacentHTML('afterbegin', GRAPH_ICO);
+						row.prepend(w);
+						row.append(t, c);
+						list.appendChild(row);
+						return;
+					}
+					// the slot chip: which of the node's outputs this one takes
+					const fit = (st.outs.length && e.ins && (q || r.sec === 'ctx' || r.sec === 'sug'))
+						? st.outs.filter(o => e.ins.has(o)) : [];
 					const s = document.createElement('span');
 					const fav = st.fav.has(e.type);
 					s.className = 'in-tab-s' + (fav ? ' fav' : '');
 					s.setAttribute('data-tab-star', String(i));
 					s.title = fav ? 'Unstar' : 'Star — favorites rise to the top';
 					s.textContent = fav ? '★' : '☆';
-					row.append(w, t, c, s);
+					if (fit.length) {
+						const k = document.createElement('span');
+						k.className = 'in-tab-k';
+						k.textContent = fit.join(' + ');
+						k.title = `Takes the ${fit.join(' and ')} of ${st.srcName}`;
+						row.classList.add('k');
+						row.append(w, t, c, k, s);
+					} else {
+						row.append(w, t, c, s);
+					}
 					list.appendChild(row);
 				});
 				const on = list.querySelector('.in-tab-r.on');
@@ -6835,17 +7213,44 @@
 			};
 			const toggle = (i) => {
 				const r = st.rows[i];
-				if (!r) return;
+				if (!r || r.e.sub) return;
 				ImissNukeTabMenu.star(r.e.type);
 				st.fav = new Set(m.fav);
 				paint();
 			};
 			const pick = (i) => {
 				const r = st.rows[i];
-				if (!r) { if (st.q.trim()) ImissNukeTabMenu.dialog(st); return; }
+				if (!r) { if (st.q.trim() && st.tab !== 'subs') ImissNukeTabMenu.dialog(st); return; }
 				ImissNukeTabMenu.close(true);
-				ImissNukeTabMenu.create(r.e, st);
+				if (r.e.sub) ImissNukeTabMenu.paste(r.e, st);
+				else ImissNukeTabMenu.create(r.e, st);
 			};
+			// Nodes · Subgraphs, as in the Hotbox's search. What you typed stays.
+			const tabTo = (tab) => {
+				if (tab !== 'subs') tab = 'nodes';
+				st.tab = tab;
+				st.sel = 0;
+				seg.querySelectorAll('[data-tab-seg]').forEach(b => {
+					const on = b.getAttribute('data-tab-seg') === tab;
+					b.classList.toggle('on', on);
+					b.setAttribute('aria-selected', String(on));
+				});
+				input.placeholder = tab === 'subs' ? 'Subgraph name…' : 'Node name…';
+				foot.textContent = tab === 'subs' ? 'Enter add · Esc close' : 'Enter create · Ctrl+Enter ★ · Esc close';
+				paint();
+				place();
+				if (tab === 'subs' && !ImissNukeTabMenu._subs) {
+					ImissNukeTabMenu.subs().then(() => { if (pop.isConnected && st.tab === 'subs') { paint(); place(); } });
+				}
+				try { input.focus({ preventScroll: true }); } catch (e) {}
+			};
+			seg.addEventListener('mousedown', (ev) => ev.preventDefault());   // el foco se queda en el campo
+			seg.addEventListener('click', (ev) => {
+				const b = ev.target && ev.target.closest ? ev.target.closest('[data-tab-seg]') : null;
+				if (b) tabTo(b.getAttribute('data-tab-seg'));
+			});
+			ImissNukeTabMenu.subs();   // so the list is there by the time you click
+			ImissNukeTabMenu.loadFreq().then(() => { if (pop.isConnected && st.q.trim()) paint(); });
 
 			input.addEventListener('input', () => { st.q = input.value; st.sel = 0; paint(); place(); });
 			// ⚑ En `window` y en captura: Ctrl+Enter es "Queue Prompt" de

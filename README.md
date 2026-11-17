@@ -44,6 +44,12 @@ Restart ComfyUI. The yellow **N** in the top bar opens the settings. Right-click
 
 **Tab learns.** Type a few letters (`vd` is VAE Decode, `clte` CLIP Text Encode) and what you create most rises to the top. <kbd>Ctrl</kbd> <kbd>Enter</kbd> or the ☆ stars a node, and starred nodes come first. Over a node, or with one selected, the field starts with what usually comes after it: what you have wired after it before, and what the open graph wires after it. A name with no match opens ComfyUI's own search with what you typed. All of this is kept in your browser, so on a shared ComfyUI everyone has their own.
 
+**Nodes or Subgraphs.** Two buttons above the field switch between nodes and subgraphs: ComfyUI's ready-made ones
+and those that node packs bring. A subgraph is placed and wired like a node. Over a node, with nothing typed,
+**Suggested for LATENT** (or whatever that node gives) lists what takes it, and a chip on a row names the outputs it
+takes. A typo still finds a node (`previw`, `ksamplr`), and short forms work (`load img`, `ckpt`, `i2v`). This is the
+same search as the Hotbox's, and the two share the stars.
+
 **The stars work in ComfyUI's own search too** (double-click on the canvas, or Tab with **Tab Search** set to ComfyUI): a ☆ at the end of each row, <kbd>Ctrl</kbd> <kbd>Enter</kbd> stars the lit one (it never queues a run there), and starred nodes that match what you typed come first; with nothing typed, all of them do. They are the same stars as the Tab menu's.
 
 ## Every key, moving
