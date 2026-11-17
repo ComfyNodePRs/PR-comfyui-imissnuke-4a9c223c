@@ -21,7 +21,7 @@ Restart ComfyUI. The yellow **N** in the top bar opens the settings. Right-click
 
 | Key | Action | |
 | :-- | :-- | :-- |
-| <kbd>Tab</kbd> | Node Search | Search at the cursor |
+| <kbd>Tab</kbd> | Node Search | Nuke's Tab menu at the cursor: your most used first, ★ favorites |
 | <kbd>/</kbd> | Find Node | Jump to a node by number or name |
 | <kbd>F</kbd> | Frame | Fit the selection, or the whole graph |
 | <kbd>L</kbd> | Layout | Line up the selection along its wires |
@@ -41,6 +41,62 @@ Restart ComfyUI. The yellow **N** in the top bar opens the settings. Right-click
 | MMB + LMB drag | Smooth Zoom | Wacom: pen tip + side button |
 
 **Remap any key** from the panel: click its key, press the new one. A key already in use trades places.
+
+**Tab learns.** Type a few letters (`vd` is VAE Decode, `clte` CLIP Text Encode) and what you create most rises to the top. <kbd>Ctrl</kbd> <kbd>Enter</kbd> or the ☆ stars a node, and starred nodes come first. Over a node, or with one selected, the field starts with what usually comes after it: what you have wired after it before, and what the open graph wires after it. A name with no match opens ComfyUI's own search with what you typed. All of this is kept in your browser, so on a shared ComfyUI everyone has their own.
+
+## Every key, moving
+
+Hover a key in the panel to watch its GIF, or click ▶ beside **19 keys** for all of them in one window.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="js/gifs/box-select.gif" width="100%" alt="Box Select: Drag on empty canvas to select"><br><kbd>LMB</kbd> drag <b>Box Select</b> · Drag on empty canvas to select</td>
+<td width="50%" valign="top"><img src="js/gifs/smooth-zoom.gif" width="100%" alt="Smooth Zoom: Drag to zoom (Wacom: pen tip + side button)"><br>MMB + LMB drag <b>Smooth Zoom</b> · Drag to zoom (Wacom: pen tip + side button)</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="js/gifs/node-search.gif" width="100%" alt="Node Search: Over a node it starts with what comes after it; Ctrl Enter stars"><br><kbd>Tab</kbd> <b>Node Search</b> · Over a node it starts with what comes after it; <kbd>Ctrl</kbd> <kbd>Enter</kbd> stars</td>
+<td width="50%" valign="top"><img src="js/gifs/find-node.gif" width="100%" alt="Find Node: Jump to a node by number or name"><br><kbd>/</kbd> <b>Find Node</b> · Jump to a node by number or name</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="js/gifs/frame.gif" width="100%" alt="Frame: The whole graph, then the selection"><br><kbd>F</kbd> <b>Frame</b> · The whole graph, then the selection</td>
+<td width="50%" valign="top"><img src="js/gifs/layout.gif" width="100%" alt="Layout: Line up the selection along its wires"><br><kbd>L</kbd> <b>Layout</b> · Line up the selection along its wires</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="js/gifs/bypass.gif" width="100%" alt="Bypass / Mute: Again to turn it back on"><br><kbd>D</kbd> <b>Bypass / Mute</b> · Again to turn it back on</td>
+<td width="50%" valign="top"><img src="js/gifs/select-upstream.gif" width="100%" alt="Select Upstream: One more level each time"><br><kbd>Shift</kbd> <kbd>↑</kbd> <b>Select Upstream</b> · One more level each time</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="js/gifs/hide-links.gif" width="100%" alt="Hide Links: Its input wires hide, and come back"><br><kbd>Alt</kbd> <kbd>H</kbd> <b>Hide Links</b> · Its input wires hide, and come back</td>
+<td width="50%" valign="top"><img src="js/gifs/duplicate.gif" width="100%" alt="Duplicate: A copy without wires"><br><kbd>Ctrl</kbd> <kbd>D</kbd> <b>Duplicate</b> · A copy without wires</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="js/gifs/clone.gif" width="100%" alt="Clone + Inputs: A copy that keeps its input wires"><br><kbd>Ctrl</kbd> <kbd>E</kbd> <b>Clone + Inputs</b> · A copy that keeps its input wires</td>
+<td width="50%" valign="top"><img src="js/gifs/connect.gif" width="100%" alt="Connect: Wire the selection into the node on the right"><br><kbd>Shift</kbd> <kbd>Q</kbd> <b>Connect</b> · Wire the selection into the node on the right</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="js/gifs/color.gif" width="100%" alt="Color: The palette, live on the node"><br><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>C</kbd> <b>Color</b> · The palette, live on the node</td>
+<td width="50%" valign="top"><img src="js/gifs/extract.gif" width="100%" alt="Extract: Pulled out, its wires bridged"><br><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>X</kbd> <b>Extract</b> · Pulled out, its wires bridged</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="js/gifs/swap.gif" width="100%" alt="Swap Nodes: Two nodes trade places and wires"><br><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>S</kbd> <b>Swap Nodes</b> · Two nodes trade places and wires</td>
+<td width="50%" valign="top"><img src="js/gifs/splice.gif" width="100%" alt="Splice: Into the wire it sits on"><br><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>I</kbd> <b>Splice</b> · Into the wire it sits on</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="js/gifs/queue-outputs.gif" width="100%" alt="Queue Outputs: Only the selected output runs"><br><kbd>Shift</kbd> <kbd>R</kbd> <b>Queue Outputs</b> · Only the selected output runs</td>
+<td width="50%" valign="top"><img src="js/gifs/drop-on-wire.gif" width="100%" alt="Drop on Wire: Drop a dragged node on a wire"><br><kbd>Shift</kbd> + drop <b>Drop on Wire</b> · Drop a dragged node on a wire</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="js/gifs/drop-to-swap.gif" width="100%" alt="Drop to Swap: Drop a dragged node on another"><br><kbd>Ctrl</kbd> <kbd>Shift</kbd> + drop <b>Drop to Swap</b> · Drop a dragged node on another</td>
+<td width="50%"></td>
+</tr>
+</table>
+
+The GIFs are in `js/gifs`, recorded from ComfyUI by `tools/gifs` (run it again when a key changes). For a machine
+where ImissNuke is baked into a page and its folder cannot be copied over, `extras/imissnuke_clips_to_folder.py`
+carries the same clips as text: paste it into Nuke's Script Editor, or run it with `python`, and it writes them into
+a folder as animated WebP (the same frames, a third of the size), with a `clips.json` listing them. The page then hands
+them to ImissNuke as `window.__imissNukeGifs = { <key>: address }`. `python tools/gifs_base64.py` makes it from
+`js/gifs`.
 
 ## Settings
 

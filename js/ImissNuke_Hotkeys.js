@@ -3,7 +3,7 @@
  * ImissNuke - Hotkeys, Navigation & Workflow Extension for ComfyUI
  * ============================================================================
  * Versión limpia y modular con todos los atajos de teclado y experiencia Nuke:
- *  - Tab: Buscador moderno de nodos en cursor
+ *  - Tab: El menú de nodos de Nuke en el cursor: lo más usado, ★ y lo que sigue al nodo en el que estás
  *  - /: Buscar un nodo del grafo por número o nombre (el Search de Nuke)
  *  - F: Focus / Frame selección, grupo o grafo completo
  *  - D: Bypass (modo 4) o Mute (modo 2)
@@ -2564,6 +2564,15 @@
 				if (e.key !== 'Tab') return;
 				if (e.ctrlKey || e.altKey || e.metaKey) return;
 
+				// v2.6.0 — el menú de nodos ya abierto: Tab lo cierra, como en Nuke
+				if (ImissNukeTabMenu.isOpen()) {
+					e.preventDefault();
+					e.stopPropagation();
+					e.stopImmediatePropagation();
+					ImissNukeTabMenu.close();
+					return;
+				}
+
 				const openSearch = ImissNukeManager.getOpenSearchBox();
 
 				// SI EL BUSCADOR YA ESTÁ ABIERTO:
@@ -2692,11 +2701,24 @@
 				if (!sourceNode && canvas.graph && canvasX !== undefined && canvasY !== undefined) {
 					sourceNode = canvas.graph.getNodeOnPos(canvasX, canvasY, canvas.visible_nodes);
 				}
-				if (!sourceNode && canvas.current_node) {
+				/* ⚑ v2.6.0 — y SÓLO SI SIGUE SELECCIONADO. `current_node` es el
+				   último nodo al que le diste clic, y litegraph no lo borra al
+				   deseleccionar; `_nukeSelectionOrder` tampoco se vacía cuando el
+				   frontend deselecciona con `deselectAll` (1.4x). Con nada
+				   seleccionado y el cursor en el vacío, Tab encadenaba del nodo
+				   de hace tres clics y el nuevo caía junto a él, lejos del
+				   cursor — y el menú decía "After <ese nodo>". En Nuke, sin
+				   selección, el nodo nace suelto donde estás. */
+				const stillOn = (n) => !!n && (n.selected === true || n.is_selected === true
+					|| !!(canvas.selected_nodes && canvas.selected_nodes[n.id])
+					|| !!(canvas.selectedItems && typeof canvas.selectedItems.has === 'function'
+						&& canvas.selectedItems.has(n)));
+				if (!sourceNode && stillOn(canvas.current_node)) {
 					sourceNode = canvas.current_node;
 				}
 				if (!sourceNode && canvas._nukeSelectionOrder && canvas._nukeSelectionOrder.length > 0) {
-					sourceNode = canvas._nukeSelectionOrder[canvas._nukeSelectionOrder.length - 1];
+					const live = canvas._nukeSelectionOrder.filter(stillOn);
+					if (live.length) sourceNode = live[live.length - 1];
 				}
 				if (!sourceNode && canvas.selected_nodes) {
 					const selList = Object.values(canvas.selected_nodes);
@@ -2719,7 +2741,8 @@
 				// work at all on a frontend that moved the list.
 				if (!sourceNode) {
 					try {
-						const sel = ImissNukeManager.getSelectedNodesList(canvas) || [];
+						// ⚑ Filtrado: sin selección, esta lista cae a `current_node`
+						const sel = (ImissNukeManager.getSelectedNodesList(canvas) || []).filter(stillOn);
 						if (sel.length > 0) sourceNode = sel[sel.length - 1];
 					} catch (err) {}
 				}
@@ -2796,10 +2819,27 @@
 				window.__imissNukeTabTriggered = true;
 				window.__nukeTabTriggered = true;
 
+				/* ⚑ v2.6.0 — el menú de nodos de Nuke (ImissNukeTabMenu): lo que
+				   más usas, ★ y lo que sigue al nodo en el que estás. Recibe el
+				   nodo de la escalera de arriba aunque el auto-connect esté
+				   apagado: para ordenar, "en qué nodo estás" sirve igual. Sin
+				   catálogo, el diálogo de ComfyUI como siempre. */
+				let menu = false;
 				try {
-					ImissNukeManager.openModernSearch(canvas, fakeEvent, clientX, clientY);
+					menu = ImissNukeTabMenu.open({
+						x: clientX, y: clientY, src: sourceNode,
+						at: [canvasX, canvasY], ev: fakeEvent
+					});
 				} catch (err) {
-					console.warn('[ImissNuke] Error opening search:', err);
+					console.warn('[ImissNuke] Tab menu failed, opening the ComfyUI search:', err);
+					try { ImissNukeTabMenu.close(true); } catch (e2) {}
+				}
+				if (!menu) {
+					try {
+						ImissNukeManager.openModernSearch(canvas, fakeEvent, clientX, clientY);
+					} catch (err) {
+						console.warn('[ImissNuke] Error opening search:', err);
+					}
 				}
 
 				setTimeout(() => {
@@ -6244,6 +6284,595 @@
 		}
 	}
 
+	// ---- TAB: EL MENÚ DE NODOS DE NUKE ----
+	/* ⚑⚑ v2.6.0 (2026-11-15) — Jorge: "Buscador como el de nuke… más
+	 * inteligente, que te filtre ya por uso… PERO ahí va el catch: que sea más
+	 * frecuente por nodo que estés usando… y un feature de estrella como el
+	 * buscador de nuke."
+	 *
+	 * Tab abre ESTE menú en el cursor; el diálogo de ComfyUI se queda en el
+	 * doble clic (y en Enter cuando aquí no hay nada que se llame así). El
+	 * orden de la lista es la suma de:
+	 *   · qué tan bien coincide: exacto, empieza, una palabra empieza, siglas
+	 *     ("vd" VAE Decode, "clte" CLIP Text Encode), contiene, alias;
+	 *   · ★ — las favoritas suben, como en Nuke;
+	 *   · cuántas veces TÚ lo creaste desde aquí — el peso de Nuke, la barrita
+	 *     naranja de la izquierda;
+	 *   · EL CATCH: qué sigue al nodo en el que estás (el que tiene el cursor
+	 *     encima, o el seleccionado): lo que tú creaste después de uno de su
+	 *     tipo, y lo que el grafo abierto ya conecta después de él;
+	 *   · y un empujoncito a los tipos que ya están en el grafo.
+	 * Con el campo vacío: "After <nodo>", Favorites, Most used — Tab, Enter
+	 * crea lo que casi siempre sigue.
+	 *
+	 * ⚑ La memoria vive en el navegador (localStorage 'imissnuke-tab-memory'):
+	 * en un ComfyUI compartido, cada quien tiene la suya.
+	 * ⚑ El nodo se crea con `graph.add`, así que lo colocan y lo conectan los
+	 * mismos `handleNodeAddedForAutoConnect` de siempre: el menú cambia CÓMO
+	 * eliges, no dónde cae ni a qué se conecta.
+	 */
+	const IN_TAB_KEY = 'imissnuke-tab-memory';
+
+	class ImissNukeTabMenu {
+		// ---- memoria: ★, cuántas veces, cuándo, y qué después de qué ----
+		static mem() {
+			if (ImissNukeTabMenu._mem) return ImissNukeTabMenu._mem;
+			let m = null;
+			try { m = JSON.parse(localStorage.getItem(IN_TAB_KEY) || 'null'); } catch (e) {}
+			const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+			m = obj(m);
+			ImissNukeTabMenu._mem = {
+				v: 1,
+				fav: Array.isArray(m.fav) ? m.fav.filter(t => typeof t === 'string') : [],
+				use: obj(m.use),
+				last: obj(m.last),
+				after: obj(m.after)
+			};
+			return ImissNukeTabMenu._mem;
+		}
+
+		static save() {
+			try { localStorage.setItem(IN_TAB_KEY, JSON.stringify(ImissNukeTabMenu.mem())); } catch (e) {}
+		}
+
+		static star(type) {
+			const m = ImissNukeTabMenu.mem();
+			const i = m.fav.indexOf(type);
+			if (i >= 0) m.fav.splice(i, 1); else m.fav.push(type);
+			ImissNukeTabMenu.save();
+			return i < 0;
+		}
+
+		static used(type) {
+			const m = ImissNukeTabMenu.mem();
+			m.use[type] = (+m.use[type] || 0) + 1;
+			m.last[type] = Date.now();
+			ImissNukeTabMenu.prune(m);
+			ImissNukeTabMenu.save();
+		}
+
+		// `type` quedó conectado después de un `after`: eso es lo que sigue
+		static pair(after, type) {
+			const m = ImissNukeTabMenu.mem();
+			const a = m.after[after] = (m.after[after] && typeof m.after[after] === 'object') ? m.after[after] : {};
+			a[type] = (+a[type] || 0) + 1;
+			ImissNukeTabMenu.prune(m);
+			ImissNukeTabMenu.save();
+		}
+
+		// Acotada: lo más usado y lo más reciente se queda.
+		static prune(m) {
+			const order = (o) => (a, b) => ((+o[b] || 0) - (+o[a] || 0)) || ((+m.last[b] || 0) - (+m.last[a] || 0));
+			const keep = (o, n) => {
+				const k = Object.keys(o);
+				if (k.length > n) k.sort(order(o)).slice(n).forEach(t => { delete o[t]; });
+			};
+			keep(m.use, 400);
+			for (const t of Object.keys(m.last)) if (!(t in m.use)) delete m.last[t];
+			for (const s of Object.keys(m.after)) keep(m.after[s], 12);
+			const total = {};
+			for (const s of Object.keys(m.after)) {
+				total[s] = 0;
+				for (const t in m.after[s]) total[s] += (+m.after[s][t] || 0);
+			}
+			keep(total, 250);
+			for (const s of Object.keys(m.after)) if (!(s in total)) delete m.after[s];
+		}
+
+		// ---- el catálogo: cada tipo registrado, una vez ----
+		static words(s) {
+			return String(s)
+				.replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+				.replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+				.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+		}
+
+		static catalog() {
+			const reg = (typeof LiteGraph !== 'undefined' && LiteGraph && LiteGraph.registered_node_types) || null;
+			if (!reg) return [];
+			const keys = Object.keys(reg);
+			let dep = false;
+			try {
+				const s = app.extensionManager && app.extensionManager.setting;
+				dep = !!(s && s.get && s.get('Comfy.Node.ShowDeprecated'));
+			} catch (e) {}
+			const sig = keys.length + (dep ? 'd' : '');
+			if (ImissNukeTabMenu._cat && ImissNukeTabMenu._catSig === sig) return ImissNukeTabMenu._cat;
+			const out = [];
+			for (const type of keys) {
+				const C = reg[type];
+				if (!C) continue;
+				const d = C.nodeData || {};
+				if (C.skip_list || d.dev_only || (d.deprecated && !dep)) continue;
+				const name = String(d.display_name || C.title || type);
+				const cat = String(d.category || C.category || '');
+				const mod = String(d.python_module || '');
+				let pack = '';
+				if (mod.indexOf('custom_nodes.') === 0) {
+					const raw = mod.slice(13).split('@')[0].split('.')[0];
+					pack = raw.replace(/comfy[-_ ]?ui/ig, ' ').replace(/(^|[-_ ])comfy(?=$|[-_ ])/ig, ' ')
+						.replace(/[-_ ]+/g, ' ').trim() || raw;
+				}
+				const alias = Array.isArray(d.search_aliases) ? d.search_aliases.join(' | ') : '';
+				const words = ImissNukeTabMenu.words(name);
+				out.push({
+					type, name, cat, pack, words,
+					lname: name.toLowerCase(),
+					ltype: type.toLowerCase(),
+					flat: words.join(''),
+					hay: (name + ' | ' + type + ' | ' + cat + ' | ' + pack + ' | ' + alias).toLowerCase()
+				});
+			}
+			ImissNukeTabMenu._cat = out;
+			ImissNukeTabMenu._catSig = sig;
+			ImissNukeTabMenu._byType = new Map(out.map(e => [e.type, e]));
+			return out;
+		}
+
+		// ---- qué tan bien coincide el nombre ----
+		// Prefijos de palabras, en orden: "vd" VAE Decode, "clte" CLIP Text
+		// Encode, "ksa" K·Sampler, "loadlora" Load LoRA.
+		static acro(words, q) {
+			const memo = new Map();
+			const go = (qi, wi) => {
+				if (qi >= q.length) return true;
+				const key = qi * 64 + wi;
+				if (memo.has(key)) return memo.get(key);
+				let ok = false;
+				for (let w = wi; w < words.length && !ok; w++) {
+					const word = words[w];
+					let n = 0;
+					while (n < word.length && qi + n < q.length && word[n] === q[qi + n]) n++;
+					for (let k = n; k >= 1 && !ok; k--) ok = go(qi + k, w + 1);
+				}
+				memo.set(key, ok);
+				return ok;
+			};
+			return go(0, 0);
+		}
+
+		static subseq(s, q) {
+			let j = 0;
+			for (let i = 0; i < s.length && j < q.length; i++) if (s[i] === q[j]) j++;
+			return j === q.length;
+		}
+
+		static text(e, q, qs, toks) {
+			const n = e.lname;
+			if (n === q || e.ltype === q) return 1000;
+			if (n.indexOf(q) === 0) return 700 - Math.min(120, n.length - q.length);
+			if (e.ltype.indexOf(qs) === 0) return 600 - Math.min(120, e.ltype.length - qs.length);
+			for (const w of e.words) if (w.indexOf(qs) === 0) return 520;
+			// ⚑ Una sola letra sólo cuenta al principio de una palabra, como en
+			// Nuke: la "v" de "Save Image" no es una coincidencia.
+			if (qs.length < 2) return 0;
+			if (e.words.some(w => w[0] === qs[0]) && ImissNukeTabMenu.acro(e.words, qs)) return 430;
+			if (n.indexOf(q) >= 0) return 330;
+			if (e.ltype.indexOf(qs) >= 0) return 290;
+			if (toks.length > 1 && toks.every(t => e.hay.indexOf(t) >= 0)) return 270;
+			if (e.hay.indexOf(q) >= 0) return 140;
+			if (qs.length >= 3 && ImissNukeTabMenu.subseq(e.flat, qs)) return 60;
+			return 0;
+		}
+
+		// ---- lo que sube: ★, tu uso, lo que sigue al nodo en el que estás ----
+		static boost(e, st) {
+			let b = 0;
+			if (st.fav.has(e.type)) b += 420;
+			const u = +st.m.use[e.type] || 0;
+			if (u) b += 85 * Math.log2(1 + u);
+			const c = st.ctx[e.type] || 0;
+			if (c) b += 120 * Math.log2(1 + c);
+			if (st.inGraph.has(e.type)) b += 30;
+			return b;
+		}
+
+		/* El catch. Lo que tú creaste con Tab después de un nodo de este tipo
+		   cuenta doble; lo que el grafo abierto ya conecta después de uno, una
+		   vez por nodo. */
+		static context(src, g) {
+			const out = {};
+			const S = src && (src.type || src.comfyClass);
+			if (!S) return out;
+			const mine = ImissNukeTabMenu.mem().after[S];
+			if (mine && typeof mine === 'object') {
+				for (const t in mine) out[t] = (out[t] || 0) + 2 * (+mine[t] || 0);
+			}
+			try {
+				for (const n of (g && (g._nodes || g.nodes)) || []) {
+					if (!n || !n.type || !n.inputs || /reroute/i.test(n.type)) continue;
+					for (const inp of n.inputs) {
+						if (!inp || inp.link == null) continue;
+						const l = ImissNukeManager.linkById(g, inp.link);
+						const o = l && g.getNodeById && g.getNodeById(l.origin_id);
+						if (o && (o.type || o.comfyClass) === S) { out[n.type] = (out[n.type] || 0) + 1; break; }
+					}
+				}
+			} catch (e) {}
+			return out;
+		}
+
+		static rank(st) {
+			const q = st.q.trim().toLowerCase().replace(/\s+/g, ' ');
+			if (!q) return ImissNukeTabMenu.suggest(st);
+			const qs = q.replace(/ /g, '');
+			const toks = q.split(' ');
+			const hits = [];
+			for (const e of st.cat) {
+				const t = ImissNukeTabMenu.text(e, q, qs, toks);
+				if (!t) continue;
+				const b = ImissNukeTabMenu.boost(e, st);
+				// ⚑ Una coincidencia floja no sube hasta arriba sólo por ★ o por uso
+				hits.push({ e, s: t + (t >= 270 ? b : b * 0.25) });
+			}
+			const last = st.m.last;
+			hits.sort((a, b) => (b.s - a.s)
+				|| ((+last[b.e.type] || 0) - (+last[a.e.type] || 0))
+				|| (a.e.name.length - b.e.name.length));
+			return hits.slice(0, 60);
+		}
+
+		// Con el campo vacío: lo que sigue a este nodo, ★, lo que más usas.
+		static suggest(st) {
+			const m = st.m, by = ImissNukeTabMenu._byType, rows = [], seen = new Set();
+			const add = (type, sec) => {
+				const e = by && by.get(type);
+				if (!e || seen.has(type)) return;
+				seen.add(type);
+				rows.push({ e, sec });
+			};
+			const use = (t) => +m.use[t] || 0;
+			Object.keys(st.ctx).sort((a, b) => (st.ctx[b] - st.ctx[a]) || (use(b) - use(a)))
+				.slice(0, 6).forEach(t => add(t, 'ctx'));
+			m.fav.slice().sort((a, b) => use(b) - use(a)).forEach(t => add(t, 'fav'));
+			Object.keys(m.use).sort((a, b) => (use(b) - use(a)) || ((+m.last[b] || 0) - (+m.last[a] || 0)))
+				.slice(0, 8).forEach(t => add(t, 'use'));
+			return rows;
+		}
+
+		// ---- crear ----
+		static create(e, st) {
+			const g = ImissNukeFind.graph();
+			let node = null;
+			try { node = LiteGraph.createNode(e.type); } catch (err) {
+				console.warn('[ImissNuke] Tab could not create', e.type, err);
+			}
+			if (!node || !g || typeof g.add !== 'function') {
+				ImissNukeFind.say(`Could not create ${e.name}`);
+				return null;
+			}
+			// ⚑ Elegir pudo tardar: la posición y el encadenado del Tab se
+			// renuevan aquí, para que el vencimiento de 45 s cuente desde el
+			// Enter y no desde la tecla.
+			const now = Date.now();
+			if (window.__nukeTabAutoConnectSource) window.__nukeTabAutoConnectTime = now;
+			if (window.__nukeTabDropPos) window.__nukeTabDropTime = now;
+			window.__nukeTabPressAt = now;
+			const at = window.__nukeTabDropPos || st.o.at;
+			try {
+				if (at && node.pos && isFinite(at[0]) && isFinite(at[1])) { node.pos[0] = at[0]; node.pos[1] = at[1]; }
+			} catch (err) {}
+			try { g.add(node); } catch (err) {
+				console.warn('[ImissNuke] Tab could not add', e.type, err);
+				return null;
+			}
+			ImissNukeTabMenu.used(e.type);
+			/* ⚑ "Qué sigue a qué" se aprende sólo si el nodo QUEDÓ CONECTADO al
+			   del que salió: un nodo que no le recibe nada (un Empty Latent
+			   después de un VAE Decode) no le sigue, sólo nació cerca. El
+			   auto-connect reintenta hasta ~1.1 s mientras el nodo arma sus
+			   entradas, así que se mira después. */
+			const src = st.src;
+			if (src && st.srcType) {
+				setTimeout(() => {
+					try {
+						const gg = node.graph || g;
+						const linked = (node.inputs || []).some(inp => {
+							if (!inp || inp.link == null) return false;
+							const l = ImissNukeManager.linkById(gg, inp.link);
+							return !!l && String(l.origin_id) === String(src.id);
+						});
+						if (linked) ImissNukeTabMenu.pair(st.srcType, e.type);
+					} catch (err) {}
+				}, 1300);
+			}
+			const cv = (typeof app !== 'undefined') ? app.canvas : null;
+			try { if (cv && cv.selectNode) cv.selectNode(node); } catch (err) {}
+			try { if (cv) cv.setDirty(true, true); } catch (err) {}
+			// Un paso de Ctrl+Z, después de que el auto-connect termine
+			setTimeout(() => ImissNukeColorPicker.undoMark(), 400);
+			return node;
+		}
+
+		// Nada se llama así: el diálogo de ComfyUI, con lo que escribiste.
+		static dialog(st) {
+			const q = st.q.trim();
+			ImissNukeTabMenu.close(true);
+			try {
+				ImissNukeManager.openModernSearch(app.canvas, st.o.ev, st.o.x, st.o.y);
+			} catch (e) {}
+			if (!q) return;
+			let tries = 0;
+			const fill = () => {
+				const inp = document.querySelector('.comfy-vue-node-search-box input, '
+					+ '[class*="node-search"] input, .p-dialog .p-autocomplete-input, .p-dialog input[type="text"]');
+				if (inp) {
+					if (!inp.value) {
+						inp.value = q;
+						inp.dispatchEvent(new Event('input', { bubbles: true }));
+					}
+					return;
+				}
+				if (++tries < 12) setTimeout(fill, 50);
+			};
+			setTimeout(fill, 30);
+		}
+
+		// ---- la caja ----
+		static isOpen() { return !!document.getElementById('imissnuke-tab-menu'); }
+
+		static close(keep) {
+			const pop = document.getElementById('imissnuke-tab-menu');
+			if (pop) pop.remove();
+			if (ImissNukeTabMenu._outside) {
+				document.removeEventListener('mousedown', ImissNukeTabMenu._outside, true);
+				ImissNukeTabMenu._outside = null;
+			}
+			if (ImissNukeTabMenu._keys) {
+				window.removeEventListener('keydown', ImissNukeTabMenu._keys, true);
+				ImissNukeTabMenu._keys = null;
+			}
+			// ⚑ Cerrado sin elegir: el Tab no deja vivos 45 s un encadenado y
+			// una posición que el siguiente paste se llevaría.
+			if (pop && !keep) {
+				window.__nukeTabAutoConnectSource = null;
+				window.__nukeTabAutoConnectSlot = null;
+				window.__nukeTabAutoConnectTime = null;
+				window.__nukeTabDropPos = null;
+				window.__nukeTabDropTime = null;
+				window.__nukeTabPressAt = null;
+			}
+			ImissNukeTabMenu._st = null;
+		}
+
+		static style() {
+			if (document.getElementById('imissnuke-tab-style')) return;
+			const st = document.createElement('style');
+			st.id = 'imissnuke-tab-style';
+			st.textContent = `
+				#imissnuke-tab-menu { position:fixed; z-index:2147483600; width:300px; max-width:calc(100vw - 16px);
+					box-sizing:border-box; padding:6px; background:rgba(18,18,22,0.97); backdrop-filter:blur(14px);
+					border:1px solid rgba(255,255,255,0.12); border-radius:10px; box-shadow:0 16px 36px rgba(0,0,0,0.65);
+					font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif; color:#e4e4e7; }
+				#imissnuke-tab-menu input { width:100%; box-sizing:border-box; margin:0; background:rgba(255,255,255,0.06);
+					border:1px solid rgba(255,255,255,0.12); border-radius:6px; color:#e4e4e7; font:inherit; font-size:13px;
+					padding:6px 9px; outline:none; }
+				#imissnuke-tab-menu input:focus { border-color:rgba(96,165,250,0.55); }
+				#imissnuke-tab-menu .in-tab-list { max-height:min(320px, 50vh); overflow-y:auto; margin-top:4px;
+					display:flex; flex-direction:column; gap:1px; }
+				#imissnuke-tab-menu .in-tab-list:empty { display:none; }
+				/* flex:none: when the list scrolls (a short window) a flex column
+				   squashes anything with overflow:hidden, and the headers went to 0 */
+				#imissnuke-tab-menu .in-tab-h { flex:none; padding:7px 8px 3px; font-size:10px; letter-spacing:0.06em;
+					text-transform:uppercase; color:#71717a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+				#imissnuke-tab-menu .in-tab-r { flex:none; display:flex; align-items:center; gap:8px; padding:5px 6px 5px 4px;
+					border-radius:5px; font-size:12px; line-height:1.35; cursor:pointer; user-select:none; }
+				#imissnuke-tab-menu .in-tab-r:hover { background:rgba(255,255,255,0.05); }
+				#imissnuke-tab-menu .in-tab-r.on { background:rgba(59,130,246,0.2); }
+				#imissnuke-tab-menu .in-tab-w { flex:none; width:3px; height:14px; border-radius:2px; background:#e58c2c; }
+				#imissnuke-tab-menu .in-tab-t { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+				#imissnuke-tab-menu .in-tab-t mark { background:none; color:#fff; font-weight:600; }
+				#imissnuke-tab-menu .in-tab-c { flex:none; max-width:38%; overflow:hidden; white-space:nowrap;
+					text-overflow:ellipsis; color:#71717a; font-size:10.5px; }
+				#imissnuke-tab-menu .in-tab-s { flex:none; width:16px; text-align:center; font-size:13px; line-height:1;
+					color:#71717a; opacity:0; cursor:pointer; transition:opacity .12s, color .12s; }
+				#imissnuke-tab-menu .in-tab-r:hover .in-tab-s, #imissnuke-tab-menu .in-tab-r.on .in-tab-s { opacity:0.85; }
+				#imissnuke-tab-menu .in-tab-s:hover { color:#fbbf24; opacity:1; }
+				#imissnuke-tab-menu .in-tab-s.fav { opacity:1; color:#fbbf24; }
+				#imissnuke-tab-menu .in-tab-n { flex:none; padding:8px 8px 4px; color:#a1a1aa; font-size:11.5px; line-height:1.45; }
+				#imissnuke-tab-menu .in-tab-f { margin-top:5px; padding:5px 4px 0; border-top:1px solid rgba(255,255,255,0.08);
+					font-size:10px; color:#71717a; }
+			`;
+			document.head.appendChild(st);
+		}
+
+		/* o = { x, y: dónde está el cursor, src: el nodo en el que estás,
+		   at: [x, y] del grafo, ev: el evento con el que el Tab abría el
+		   diálogo de ComfyUI }. Devuelve false si no hay catálogo (y entonces
+		   quien llama abre el diálogo de siempre). */
+		static open(o) {
+			ImissNukeTabMenu.close(true);
+			const cat = ImissNukeTabMenu.catalog();
+			if (!cat.length) return false;
+			o = o || {};
+			ImissNukeTabMenu._mem = null;           // otra pestaña pudo escribir
+			const m = ImissNukeTabMenu.mem();
+			const g = ImissNukeFind.graph();
+			const inGraph = new Set();
+			try { for (const n of (g && (g._nodes || g.nodes)) || []) if (n && n.type) inGraph.add(n.type); } catch (e) {}
+			const src = o.src || null;
+			const st = {
+				q: '', sel: 0, rows: [], cat, m, inGraph, o, src,
+				fav: new Set(m.fav),
+				srcType: src ? (src.type || src.comfyClass || null) : null,
+				srcName: src ? ImissNukeFind.label(src) : '',
+				ctx: ImissNukeTabMenu.context(src, g)
+			};
+			ImissNukeTabMenu._st = st;
+			ImissNukeTabMenu.style();
+
+			const pop = document.createElement('div');
+			pop.id = 'imissnuke-tab-menu';
+			pop.innerHTML = '<input data-tab-q spellcheck="false" autocomplete="off" placeholder="Node name…">'
+				+ '<div class="in-tab-list" data-tab-list role="listbox"></div>'
+				+ '<div class="in-tab-f">Enter create · Ctrl+Enter ★ · Esc close</div>';
+			document.body.appendChild(pop);
+			const input = pop.querySelector('[data-tab-q]');
+			const list = pop.querySelector('[data-tab-list]');
+
+			// Como el de Nuke: el campo aparece debajo del cursor
+			const place = () => {
+				const vw = window.innerWidth, vh = window.innerHeight, pad = 8;
+				const w = pop.offsetWidth || 300, h = pop.offsetHeight || 80;
+				const x = (isFinite(o.x) ? o.x : vw / 2) - 16, y = (isFinite(o.y) ? o.y : vh / 3) - 18;
+				pop.style.left = Math.round(Math.max(pad, Math.min(x, vw - w - pad))) + 'px';
+				pop.style.top = Math.round(Math.max(pad, Math.min(y, vh - h - pad))) + 'px';
+			};
+
+			const maxUse = () => {
+				let mx = 1;
+				for (const t in m.use) mx = Math.max(mx, +m.use[t] || 0);
+				return mx;
+			};
+			const paint = () => {
+				st.rows = ImissNukeTabMenu.rank(st);
+				if (st.sel >= st.rows.length) st.sel = Math.max(0, st.rows.length - 1);
+				list.textContent = '';
+				const q = st.q.trim();
+				if (!st.rows.length) {
+					const n = document.createElement('div');
+					n.className = 'in-tab-n';
+					n.textContent = q
+						? `Nothing called “${q}”. Enter opens ComfyUI’s search.`
+						: 'Type a node name. What you make most, and your ★, rise to the top.';
+					list.appendChild(n);
+					return;
+				}
+				const mx = Math.log2(1 + maxUse());
+				const lq = q.toLowerCase();
+				let sec = null;
+				st.rows.forEach((r, i) => {
+					if (!q && r.sec !== sec) {
+						sec = r.sec;
+						const h = document.createElement('div');
+						h.className = 'in-tab-h';
+						h.textContent = sec === 'ctx' ? `After ${st.srcName}` : sec === 'fav' ? 'Favorites' : 'Most used';
+						list.appendChild(h);
+					}
+					const e = r.e;
+					const row = document.createElement('div');
+					row.className = 'in-tab-r' + (i === st.sel ? ' on' : '');
+					row.setAttribute('role', 'option');
+					row.setAttribute('data-tab-i', String(i));
+					row.title = e.type;
+					const w = document.createElement('span');
+					w.className = 'in-tab-w';
+					const u = +m.use[e.type] || 0;
+					w.style.opacity = u ? String(0.3 + 0.7 * Math.log2(1 + u) / mx) : '0';
+					const t = document.createElement('span');
+					t.className = 'in-tab-t';
+					const at = lq ? e.lname.indexOf(lq) : -1;
+					if (at >= 0) {
+						const mk = document.createElement('mark');
+						mk.textContent = e.name.slice(at, at + lq.length);
+						t.append(e.name.slice(0, at), mk, e.name.slice(at + lq.length));
+					} else {
+						t.textContent = e.name;
+					}
+					const c = document.createElement('span');
+					c.className = 'in-tab-c';
+					c.textContent = e.pack || e.cat.split('/').pop();
+					const s = document.createElement('span');
+					const fav = st.fav.has(e.type);
+					s.className = 'in-tab-s' + (fav ? ' fav' : '');
+					s.setAttribute('data-tab-star', String(i));
+					s.title = fav ? 'Unstar' : 'Star — favorites rise to the top';
+					s.textContent = fav ? '★' : '☆';
+					row.append(w, t, c, s);
+					list.appendChild(row);
+				});
+				const on = list.querySelector('.in-tab-r.on');
+				if (on && on.scrollIntoView) { try { on.scrollIntoView({ block: 'nearest' }); } catch (e) {} }
+			};
+			const toggle = (i) => {
+				const r = st.rows[i];
+				if (!r) return;
+				ImissNukeTabMenu.star(r.e.type);
+				st.fav = new Set(m.fav);
+				paint();
+			};
+			const pick = (i) => {
+				const r = st.rows[i];
+				if (!r) { if (st.q.trim()) ImissNukeTabMenu.dialog(st); return; }
+				ImissNukeTabMenu.close(true);
+				ImissNukeTabMenu.create(r.e, st);
+			};
+
+			input.addEventListener('input', () => { st.q = input.value; st.sel = 0; paint(); place(); });
+			// ⚑ En `window` y en captura: Ctrl+Enter es "Queue Prompt" de
+			// ComfyUI, y Tab lo agarra el handler del Tab en `document` — los
+			// dos llegan después que esto. Lo demás sólo no se propaga, para
+			// que escribir no le llegue a ningún atajo.
+			ImissNukeTabMenu._keys = (ev) => {
+				if (!pop.isConnected) return;
+				const k = ev.key;
+				const stop = () => { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); };
+				if (k === 'Escape' || (k === 'Tab' && !ev.ctrlKey && !ev.altKey && !ev.metaKey)) {
+					stop();
+					ImissNukeTabMenu.close();
+					return;
+				}
+				if (!pop.contains(ev.target)) return;
+				if (k === 'ArrowDown' || k === 'ArrowUp') {
+					stop();
+					const n = st.rows.length;
+					if (n) { st.sel = (st.sel + (k === 'ArrowDown' ? 1 : n - 1)) % n; paint(); }
+					return;
+				}
+				if (k === 'Enter') {
+					stop();
+					if (ev.ctrlKey || ev.metaKey) toggle(st.sel);
+					else pick(st.sel);
+					return;
+				}
+				ev.stopPropagation();
+			};
+			window.addEventListener('keydown', ImissNukeTabMenu._keys, true);
+
+			list.addEventListener('mousedown', (ev) => ev.preventDefault());   // el foco se queda en el campo
+			list.addEventListener('click', (ev) => {
+				const el = ev.target && ev.target.closest ? ev.target : null;
+				if (!el) return;
+				const s = el.closest('[data-tab-star]');
+				if (s) { toggle(+s.getAttribute('data-tab-star')); return; }
+				const r = el.closest('[data-tab-i]');
+				if (r) pick(+r.getAttribute('data-tab-i'));
+			});
+
+			ImissNukeTabMenu._outside = (e) => { if (!pop.contains(e.target)) ImissNukeTabMenu.close(); };
+			setTimeout(() => {
+				if (pop.isConnected && ImissNukeTabMenu._outside) {
+					document.addEventListener('mousedown', ImissNukeTabMenu._outside, true);
+				}
+			}, 50);
+
+			paint();
+			place();
+			try { input.focus({ preventScroll: true }); } catch (e) {}
+			return true;
+		}
+	}
+
 	// (Nota: NukePipeRenderer se gestiona exclusivamente en ImissNuke_Lines.js)
 
 	// ---- PANEL DE CONFIGURACIÓN TOPBAR & TARJETA DE SHORTCUTS ----
@@ -6713,6 +7342,169 @@
 		}
 	};
 
+	/* =====================================================================
+	 * GIFS — un GIF por tecla (2.6, 2026-11-15)
+	 *
+	 * Jorge: "la misma idea de hotbox de cada uno de los hot keys con su gif
+	 * explicatorio ... hover y pop un tooltip con el gif ... y tmb dámelo en
+	 * base 64 para que pueda ser transportado para Linux". Son los mismos GIFs
+	 * en los tres lugares: el README de GitHub, el tip de cada tecla del panel
+	 * y el browser de teclas (el ▶ junto a "19 keys", como el Browse… de las
+	 * power tools del Hotbox).
+	 *
+	 *   js/gifs/<nombre>.gif     los archivos, junto a este .js (ComfyUI los sirve)
+	 *   tools/gifs/              cómo se graban: run it again when a key changes
+	 *   extras/imissnuke_clips_to_folder.py  los mismos como texto, para una
+	 *                            máquina donde ImissNuke va horneado en una página
+	 *                            (el Scene Manager en Linux): pegado en Nuke los
+	 *                            escribe en una carpeta como <nombre>.webp (los
+	 *                            mismos cuadros; el bridge de Nuke sirve .webp,
+	 *                            no .gif). En el bookmark no caben. tools/gifs_base64.py
+	 *                            lo hace.
+	 *
+	 * window.__imissNukeGifs, si existe, manda: { 'node-search': '<dirección o
+	 * data:image/webp;base64,…>', … } o una sola dirección con {id}. Se lee al
+	 * mostrar un clip, así que puede llegar antes o después de ImissNuke (el ▶ y
+	 * el GIF en el tip aparecen la próxima vez que se abre el panel).
+	 * ===================================================================== */
+	const IN_GIFS = {
+		// the folder this file came from (its URL is in the stack); '' when it is
+		// baked into another page, where only window.__imissNukeGifs can give them
+		base: (() => {
+			try {
+				const m = /(https?:\/\/[^\s)'"]+?\/)ImissNuke_Hotkeys\.js/.exec(String(new Error().stack || ''));
+				if (m) return m[1];
+			} catch (e) {}
+			return '';
+		})(),
+		bad: new Set(),   // files that turned out not to be there: not asked again
+		given(name) {
+			const c = window.__imissNukeGifs;
+			if (typeof c === 'string') return c.indexOf('{id}') >= 0 ? c.split('{id}').join(name) : '';
+			return (c && typeof c[name] === 'string' && c[name]) || '';
+		},
+		src(name) {
+			if (!name) return '';
+			return this.given(name) || (this.base && !this.bad.has(name) ? this.base + 'gifs/' + name + '.gif' : '');
+		},
+		any() { return !!(this.base || window.__imissNukeGifs); },
+		// an <img> for it that forgets a missing file and says so to `gone`
+		img(name, w, h, gone) {
+			const im = document.createElement('img');
+			im.alt = '';
+			im.width = w; im.height = h;
+			im.onerror = () => { if (!this.given(name)) this.bad.add(name); if (gone) gone(); };
+			im.src = this.src(name);
+			return im;
+		}
+	};
+
+	/* The keys browser: every key with its GIF, the Hotbox's power tools
+	   browser for ImissNuke. ↑ ↓ pick, Esc or a click outside closes. */
+	class ImissNukeGifs {
+		static isOpen() { return !!document.getElementById('imissnuke-gifs'); }
+
+		static style() {
+			if (document.getElementById('imissnuke-gifs-style')) return;
+			const st = document.createElement('style');
+			st.id = 'imissnuke-gifs-style';
+			st.textContent = `
+#imissnuke-gifs{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2147483300;width:min(1060px,96vw);max-height:92vh;display:flex;flex-direction:column;background:#18181b;border:1px solid #34343a;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.7);color:#e4e4e7;font:400 12.5px/1.4 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow:hidden;box-sizing:border-box}
+#imissnuke-gifs *{box-sizing:border-box}
+#imissnuke-gifs .in-g-hd{flex:none;display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid #2a2a2e;font:600 14px/1.2 Inter,system-ui,sans-serif}
+#imissnuke-gifs .in-g-hd span{flex:1}
+#imissnuke-gifs .in-g-x{margin:0;padding:4px 8px;border:0;border-radius:6px;background:transparent;color:#a1a1aa;font-size:14px;cursor:pointer}
+#imissnuke-gifs .in-g-x:hover{background:#2a2a2e;color:#fff}
+#imissnuke-gifs .in-g-bd{flex:1;min-height:0;display:flex}
+#imissnuke-gifs .in-g-ls{flex:none;width:270px;overflow-y:auto;padding:8px;border-right:1px solid #2a2a2e;display:flex;flex-direction:column;gap:1px}
+#imissnuke-gifs .in-g-r{flex:none;display:flex;align-items:center;gap:10px;margin:0;padding:6px 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:#e4e4e7;text-align:left;font:500 12.5px/1.25 Inter,system-ui,sans-serif;cursor:pointer}
+#imissnuke-gifs .in-g-r:hover{background:#232327}
+#imissnuke-gifs .in-g-r.on{background:#2d3542;border-color:#5c94f0}
+#imissnuke-gifs .in-g-r .in-ico{flex:none;color:#9aa4b2}
+#imissnuke-gifs .in-g-r b{flex:1;min-width:0;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#imissnuke-gifs .in-g-k{flex:none;font:500 10.5px/1 "JetBrains Mono",ui-monospace,Consolas,monospace;color:#a1a1aa;background:#232327;border:1px solid #36363c;border-radius:4px;padding:3px 6px;white-space:nowrap}
+#imissnuke-gifs .in-g-dt{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px;padding:16px 18px;overflow-y:auto}
+#imissnuke-gifs .in-g-v{position:relative;width:100%;aspect-ratio:16/10;border:1px solid #2a2a2e;border-radius:8px;background:#1f1f22;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#71717a}
+#imissnuke-gifs .in-g-v img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#imissnuke-gifs .in-g-t{display:flex;align-items:center;gap:10px;font:600 18px/1.2 Inter,system-ui,sans-serif;color:#fafafa}
+#imissnuke-gifs .in-g-t .in-g-k{font-size:12px;padding:4px 8px;color:#e4e4e7}
+#imissnuke-gifs .in-g-d{font-size:13.5px;line-height:1.5;color:#c4c4c8}
+#imissnuke-gifs .in-g-f{flex:none;padding:8px 14px;border-top:1px solid #2a2a2e;font-size:11px;color:#71717a}
+@media (max-width:720px){#imissnuke-gifs .in-g-bd{flex-direction:column}#imissnuke-gifs .in-g-ls{width:auto;max-height:30vh;border-right:0;border-bottom:1px solid #2a2a2e}}
+`;
+			document.head.appendChild(st);
+		}
+
+		static keyText(k) { return k.id ? (inKeyLabel(keymap[k.id]) || '—') : k.fixed; }
+
+		static open(sel) {
+			ImissNukeGifs.close();
+			ImissNukeGifs.style();
+			const keys = ImissNukeUI.KEYS;
+			const S = ImissNukeGifs.S = { i: Math.max(0, keys.findIndex(k => k.gif === sel)) };
+			const el = document.createElement('div');
+			el.id = 'imissnuke-gifs';
+			el.setAttribute('role', 'dialog');
+			el.setAttribute('aria-label', 'ImissNuke keys');
+			el.innerHTML = `<div class="in-g-hd">${inLogoChip(20)}<span>ImissNuke Keys</span>`
+					+ `<button type="button" class="in-g-x" data-g-x title="Close (Esc)">✕</button></div>`
+				+ `<div class="in-g-bd"><div class="in-g-ls" data-g-ls></div><div class="in-g-dt" data-g-dt></div></div>`
+				+ `<div class="in-g-f">↑ ↓ pick · Esc close · Remap any key in the panel</div>`;
+			el.querySelector('[data-g-ls]').innerHTML = keys.map((k, i) =>
+				`<button type="button" class="in-g-r" data-g-i="${i}">${inIco(k.icon, 15)}<b>${inEsc(k.name)}</b>`
+				+ `<span class="in-g-k">${inEsc(ImissNukeGifs.keyText(k))}</span></button>`).join('');
+			el.addEventListener('click', (e) => {
+				if (e.target.closest('[data-g-x]')) { ImissNukeGifs.close(); return; }
+				const r = e.target.closest('[data-g-i]');
+				if (r) ImissNukeGifs.pick(+r.getAttribute('data-g-i'));
+			});
+			document.body.appendChild(el);
+			S.el = el;
+			S.key = (e) => {
+				if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); ImissNukeGifs.close(); return; }
+				if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+					e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+					const n = keys.length;
+					ImissNukeGifs.pick((S.i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n);
+				}
+			};
+			S.down = (e) => { if (!el.contains(e.target)) ImissNukeGifs.close(); };
+			window.addEventListener('keydown', S.key, true);
+			setTimeout(() => { if (ImissNukeGifs.S === S) document.addEventListener('pointerdown', S.down, true); }, 0);
+			if (ImissNukeUI._tip) ImissNukeUI._tip.classList.remove('on');
+			ImissNukeGifs.pick(S.i);
+		}
+
+		static pick(i) {
+			const S = ImissNukeGifs.S;
+			if (!S || !S.el) return;
+			const k = ImissNukeUI.KEYS[i];
+			if (!k) return;
+			S.i = i;
+			S.el.querySelectorAll('[data-g-i]').forEach(b => b.classList.toggle('on', +b.getAttribute('data-g-i') === i));
+			const row = S.el.querySelector(`[data-g-i="${i}"]`);
+			if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
+			const dt = S.el.querySelector('[data-g-dt]');
+			dt.innerHTML = `<div class="in-g-v" data-g-v>No clip for this one here</div>`
+				+ `<div class="in-g-t">${inIco(k.icon, 20)}<span>${inEsc(k.name)}</span><span class="in-g-k">${inEsc(ImissNukeGifs.keyText(k))}</span></div>`
+				+ `<div class="in-g-d">${inEsc(k.tip)}</div>`;
+			if (IN_GIFS.src(k.gif)) {
+				const v = dt.querySelector('[data-g-v]');
+				const im = IN_GIFS.img(k.gif, 720, 450, () => { im.remove(); });
+				v.appendChild(im);
+			}
+		}
+
+		static close() {
+			const S = ImissNukeGifs.S;
+			ImissNukeGifs.S = null;
+			if (!S) return;
+			window.removeEventListener('keydown', S.key, true);
+			document.removeEventListener('pointerdown', S.down, true);
+			if (S.el) S.el.remove();
+		}
+	}
+
 	class ImissNukeUI {
 		static isOpen() {
 			const m = document.getElementById('imissnuke-modal');
@@ -7009,28 +7801,29 @@
 		/* The keys, as the Hotbox lists its power tools: icon, short name, key
 		   chip. `id` = a keyboard key from IN_KEY_DEFAULTS, so its chip is a
 		   button that remaps it. `fixed` = a mouse gesture or the Tab: shown,
-		   not changed. What each one does is in `tip`, on hover. */
+		   not changed. What each one does is in `tip`, on hover, with its GIF
+		   (`gif`: js/gifs/<gif>.gif, see IN_GIFS). */
 		static get KEYS() {
 			return [
-				{ fixed: 'LMB drag', icon: 'box', name: 'Box Select', tip: 'Drag on empty canvas to select.' },
-				{ fixed: 'MMB+LMB', icon: 'zoom', name: 'Smooth Zoom', tip: 'Drag to zoom. Wacom: pen tip + side button.' },
-				{ fixed: 'Tab', icon: 'search', name: 'Node Search', tip: 'Search at the cursor.' },
-				{ id: 'find', icon: 'hash', name: 'Find Node', tip: 'Jump to a node by number or name.' },
-				{ id: 'frame', icon: 'frame', name: 'Frame', tip: 'Fit the selection, or the whole graph.' },
-				{ id: 'layout', icon: 'layout', name: 'Layout', tip: 'Line up the selection along its wires.' },
-				{ id: 'bypass', icon: 'bypass', name: 'Bypass / Mute', tip: 'The D Key setting picks which one.' },
-				{ id: 'upstream', icon: 'arrowUp', name: 'Select Upstream', tip: 'Add what feeds the selection. Again: one more level.' },
-				{ id: 'hideLinks', icon: 'eyeOff', name: 'Hide Links', tip: 'Hide input wires, or Set & Get links.' },
-				{ id: 'duplicate', icon: 'copy', name: 'Duplicate', tip: 'A copy without wires.' },
-				{ id: 'clone', icon: 'clone', name: 'Clone + Inputs', tip: 'A copy that keeps its input wires.' },
-				{ id: 'connect', icon: 'plug', name: 'Connect', tip: 'Wire the selection into the node on the right: image or video first, never a widget.' },
-				{ id: 'color', icon: 'palette', name: 'Color', tip: 'Color palette for nodes and groups.' },
-				{ id: 'extract', icon: 'scissors', name: 'Extract', tip: 'Pull a node out and bridge its wires. Two nodes: swap them.' },
-				{ id: 'swap', icon: 'swap', name: 'Swap Nodes', tip: 'Two selected nodes trade places and wires.' },
-				{ id: 'splice', icon: 'splice', name: 'Splice', tip: 'Put a node into a wire.' },
-				{ id: 'queue', icon: 'play', name: 'Queue Outputs', tip: 'Run only the selected outputs.' },
-				{ fixed: 'Shift+Drop', icon: 'dropWire', name: 'Drop on Wire', tip: 'Drop a dragged node on a wire to splice it in.' },
-				{ fixed: 'Ctrl+Shift+Drop', icon: 'dropSwap', name: 'Drop to Swap', tip: 'Drop a dragged node on another to swap them.' }
+				{ fixed: 'LMB drag', icon: 'box', name: 'Box Select', gif: 'box-select', tip: 'Drag on empty canvas to select.' },
+				{ fixed: 'MMB+LMB', icon: 'zoom', name: 'Smooth Zoom', gif: 'smooth-zoom', tip: 'Drag to zoom. Wacom: pen tip + side button.' },
+				{ fixed: 'Tab', icon: 'search', name: 'Node Search', gif: 'node-search', tip: 'Your most used first. Ctrl+Enter stars a node.' },
+				{ id: 'find', icon: 'hash', name: 'Find Node', gif: 'find-node', tip: 'Jump to a node by number or name.' },
+				{ id: 'frame', icon: 'frame', name: 'Frame', gif: 'frame', tip: 'Fit the selection, or the whole graph.' },
+				{ id: 'layout', icon: 'layout', name: 'Layout', gif: 'layout', tip: 'Line up the selection along its wires.' },
+				{ id: 'bypass', icon: 'bypass', name: 'Bypass / Mute', gif: 'bypass', tip: 'The D Key setting picks which one.' },
+				{ id: 'upstream', icon: 'arrowUp', name: 'Select Upstream', gif: 'select-upstream', tip: 'Add what feeds the selection. Again: one more level.' },
+				{ id: 'hideLinks', icon: 'eyeOff', name: 'Hide Links', gif: 'hide-links', tip: 'Hide input wires, or Set & Get links.' },
+				{ id: 'duplicate', icon: 'copy', name: 'Duplicate', gif: 'duplicate', tip: 'A copy without wires.' },
+				{ id: 'clone', icon: 'clone', name: 'Clone + Inputs', gif: 'clone', tip: 'A copy that keeps its input wires.' },
+				{ id: 'connect', icon: 'plug', name: 'Connect', gif: 'connect', tip: 'Wire the selection into the node on the right: image or video first, never a widget.' },
+				{ id: 'color', icon: 'palette', name: 'Color', gif: 'color', tip: 'Color palette for nodes and groups.' },
+				{ id: 'extract', icon: 'scissors', name: 'Extract', gif: 'extract', tip: 'Pull a node out and bridge its wires. Two nodes: swap them.' },
+				{ id: 'swap', icon: 'swap', name: 'Swap Nodes', gif: 'swap', tip: 'Two selected nodes trade places and wires.' },
+				{ id: 'splice', icon: 'splice', name: 'Splice', gif: 'splice', tip: 'Put a node into a wire.' },
+				{ id: 'queue', icon: 'play', name: 'Queue Outputs', gif: 'queue-outputs', tip: 'Run only the selected outputs.' },
+				{ fixed: 'Shift+Drop', icon: 'dropWire', name: 'Drop on Wire', gif: 'drop-on-wire', tip: 'Drop a dragged node on a wire to splice it in.' },
+				{ fixed: 'Ctrl+Shift+Drop', icon: 'dropSwap', name: 'Drop to Swap', gif: 'drop-to-swap', tip: 'Drop a dragged node on another to swap them.' }
 			];
 		}
 
@@ -7099,7 +7892,7 @@
 #imissnuke-modal .in-kc.mod{color:#cfe2ff;border-color:#3f6aa8}
 #imissnuke-modal .in-kc.none{color:#5a5a5a;border-style:dashed}
 #imissnuke-modal .in-kc.rec{color:#211927;background:#F2FF59;border-color:#F2FF59;animation:in-blink 1s ease-in-out infinite}
-#imissnuke-modal .in-kc.fixed{background:transparent;border-color:#2e2e2e;color:#6e6e6e;cursor:default}
+#imissnuke-modal .in-kc.fixed{position:static;background:transparent;border-color:#2e2e2e;color:#6e6e6e;cursor:default}
 #imissnuke-modal .in-st{font-size:11px;line-height:1.35;color:#8a8a8a}
 #imissnuke-modal .in-kl .in-st{padding:4px 8px 2px}
 #imissnuke-modal .in-st.ok{color:#7fbf8f}
@@ -7108,6 +7901,9 @@
 @keyframes in-blink{50%{opacity:.55}}
 .in-tip{position:fixed;z-index:2147483640;max-width:280px;padding:8px 10px;border-radius:8px;background:#111113;border:1px solid #3a3a3e;color:#dcdcdc;font:400 11.5px/1.45 Inter,system-ui,sans-serif;box-shadow:0 10px 28px rgba(0,0,0,.5);pointer-events:none;opacity:0;transform:translateY(-2px);transition:opacity 90ms ease,transform 90ms ease}
 .in-tip.on{opacity:1;transform:none}
+.in-tip.gif{max-width:none;width:384px;padding:8px}
+.in-tip.gif img{display:block;width:366px;height:229px;margin-bottom:7px;border-radius:5px;background:#1f1f22}
+.in-tip.gif div{padding:0 3px 1px;font-size:12px;color:#e4e4e7}
 `;
 		}
 
@@ -7162,7 +7958,7 @@
 				chip = `<button type="button" class="in-kc${cls}" data-in-bind="${k.id}" data-in-tip="${inEsc(tip)}">`
 					+ (rec ? 'Press a key…' : inEsc(inKeyLabel(b))) + '</button>';
 			}
-			return `<div class="in-kr" data-in-tip="${inEsc(k.tip)}">${inIco(k.icon, 15)}<span class="in-kn">${inEsc(k.name)}</span>${chip}</div>`;
+			return `<div class="in-kr" data-in-tip="${inEsc(k.tip)}"${k.gif && IN_GIFS.any() ? ` data-in-gif="${k.gif}"` : ''}>${inIco(k.icon, 15)}<span class="in-kn">${inEsc(k.name)}</span>${chip}</div>`;
 		}
 
 		static presetsHTML() {
@@ -7225,11 +8021,13 @@
 				+ `</div>`
 				+ `<div class="in-grid">${rows}`
 					+ `<label class="in-l">${inIco('keyboard', 14)}<span>Shortcuts</span></label>`
-					+ `<div class="in-c">`
+					+ `<div class="in-c"><div class="in-btns">`
 						+ `<button type="button" class="in-b in-fold" data-in-keys data-in-tip="Click a key to change it">`
 							+ `<span>${ImissNukeUI.KEYS.length} keys${nMod ? ` <small>· ${nMod} changed</small>` : ''}</span>`
 							+ inIco(keysOpen ? 'chevDown' : 'chevRight', 13) + `</button>`
-					+ `</div>`
+						// the keys browser: an icon only (the folded panel's text is counted)
+						+ (IN_GIFS.any() ? `<button type="button" class="in-b in-sq" data-in-gifs data-in-tip="Watch every key in action" aria-label="Watch every key in action">${inIco('play', 13)}</button>` : '')
+					+ `</div></div>`
 					+ keyList
 					+ `<label class="in-l">${inIco('bookmark', 14)}<span>Presets</span></label>`
 					+ `<div class="in-c">${ImissNukeUI.presetsHTML()}${msgAt('presets')}</div>`
@@ -7310,6 +8108,8 @@
 					ImissNukeUI.render();
 				};
 			}
+			const gb = $('[data-in-gifs]');
+			if (gb) gb.onclick = () => { ImissNukeUI._binding = null; ImissNukeGifs.open(); };
 			modal.querySelectorAll('[data-in-bind]').forEach(b => {
 				const id = b.getAttribute('data-in-bind');
 				b.onclick = () => {
@@ -7550,7 +8350,8 @@
 				if (!ImissNukeUI.isOpen()) return;
 				const m = document.getElementById('imissnuke-modal');
 				const b = document.getElementById('imissnuke-topbar-btn');
-				if ((m && m.contains(e.target)) || (b && b.contains(e.target))) return;
+				const g = document.getElementById('imissnuke-gifs');   // the keys browser, opened from here
+				if ((m && m.contains(e.target)) || (b && b.contains(e.target)) || (g && g.contains(e.target))) return;
 				ImissNukeUI.closeModal();
 			});
 			document.addEventListener('keydown', (e) => {
@@ -7571,14 +8372,46 @@
 					tip.className = 'in-tip';
 					document.body.appendChild(tip);
 				}
-				tip.textContent = t.getAttribute('data-in-tip') || '';
+				// a key row: its GIF over the tip, beside the panel (see IN_GIFS)
+				const gif = t.getAttribute('data-in-gif');
+				const gsrc = gif ? IN_GIFS.src(gif) : '';
+				const text = t.getAttribute('data-in-tip') || '';
+				if (gsrc) {
+					if (tip._gif !== gif) {
+						tip.textContent = '';
+						tip.appendChild(IN_GIFS.img(gif, 366, 229, () => {
+							// no file: the plain tip, as before
+							if (tip._gif === gif) { tip._gif = null; tip.classList.remove('gif'); tip.textContent = text; }
+						}));
+						const cap = document.createElement('div');
+						cap.textContent = text;
+						tip.appendChild(cap);
+						tip._gif = gif;
+					}
+					tip.classList.add('gif');
+				} else {
+					tip._gif = null;
+					tip.classList.remove('gif');
+					tip.textContent = text;
+				}
 				tip.style.left = '0px';
 				tip.style.top = '0px';
 				const r = t.getBoundingClientRect(), tr = tip.getBoundingClientRect();
-				let y = r.bottom + 6;
-				if (y + tr.height > (window.innerHeight || 900) - 10) y = r.top - tr.height - 6;
-				tip.style.left = Math.max(10, Math.min((window.innerWidth || 1600) - tr.width - 10, r.left)) + 'px';
-				tip.style.top = Math.max(10, y) + 'px';
+				const W = window.innerWidth || 1600, H = window.innerHeight || 900;
+				const pm = gsrc && document.getElementById('imissnuke-modal');
+				const mr = pm && pm.classList.contains('open') ? pm.getBoundingClientRect() : null;
+				if (mr && (mr.left - tr.width - 12 >= 10 || mr.right + tr.width + 12 <= W - 10)) {
+					// beside the panel, level with the row, so the list stays in view
+					const x = mr.left - tr.width - 12 >= 10 ? mr.left - tr.width - 12 : mr.right + 12;
+					const y = Math.max(10, Math.min(H - tr.height - 10, r.top + r.height / 2 - tr.height / 2));
+					tip.style.left = x + 'px';
+					tip.style.top = y + 'px';
+				} else {
+					let y = r.bottom + 6;
+					if (y + tr.height > H - 10) y = r.top - tr.height - 6;
+					tip.style.left = Math.max(10, Math.min(W - tr.width - 10, r.left)) + 'px';
+					tip.style.top = Math.max(10, y) + 'px';
+				}
 				tip.classList.add('on');
 			}, true);
 			document.addEventListener('mouseout', (e) => {
