@@ -102,7 +102,9 @@
 		nukeGroupsEnabled: false,      // false = ComfyUI draws its own groups, untouched
 		blockOutputDropSearch: false,  // true = an output wire dropped on empty canvas opens nothing
 		canvasTone: 'off',             // 'off' (the ComfyUI theme) | 'graphite' | 'slate' | 'plum'
-		canvasLevel: 35                // 0..100, how light the tone is (35 ≈ ComfyUI's own dark)
+		canvasLevel: 35,               // 0..100, how light the tone is (35 ≈ ComfyUI's own dark)
+		tabSearch: 'imissnuke',        // what Tab opens: 'imissnuke' (ImissNukeTabMenu) | 'comfyui' (its search)
+		hoverGifs: true                // a key row in the panel shows its GIF on hover (false: the text alone)
 	};
 
 	const FIXED = {
@@ -1579,6 +1581,8 @@
 			// también se reintenta en los dos timeouts de abajo: es idempotente.
 			ImissNukeManager.setupLinkReleaseBlock();
 			ImissNukeManager.setupTabSearch(config.tabForSearch);
+			// v2.7.0 — the ★ in ComfyUI's own search too (see IN_CSEARCH)
+			try { IN_CSEARCH.init(); } catch (e) { console.warn('[ImissNuke] stars in the ComfyUI search:', e); }
 			ImissNukeManager.patchSelectionOrderTracker();
 			ImissNukeManager.setupHotkeys();
 			ImissNukeManager.setupDropSpliceAndSwap();
@@ -2823,16 +2827,20 @@
 				   más usas, ★ y lo que sigue al nodo en el que estás. Recibe el
 				   nodo de la escalera de arriba aunque el auto-connect esté
 				   apagado: para ordenar, "en qué nodo estás" sirve igual. Sin
-				   catálogo, el diálogo de ComfyUI como siempre. */
+				   catálogo, el diálogo de ComfyUI como siempre.
+				   ⚑ v2.7.0 — Settings › Tab Search escoge: ComfyUI abre su buscador
+				   (con las mismas ★, ver IN_CSEARCH) en el mismo lugar. */
 				let menu = false;
-				try {
-					menu = ImissNukeTabMenu.open({
-						x: clientX, y: clientY, src: sourceNode,
-						at: [canvasX, canvasY], ev: fakeEvent
-					});
-				} catch (err) {
-					console.warn('[ImissNuke] Tab menu failed, opening the ComfyUI search:', err);
-					try { ImissNukeTabMenu.close(true); } catch (e2) {}
+				if (!cfg || cfg.tabSearch !== 'comfyui') {
+					try {
+						menu = ImissNukeTabMenu.open({
+							x: clientX, y: clientY, src: sourceNode,
+							at: [canvasX, canvasY], ev: fakeEvent
+						});
+					} catch (err) {
+						console.warn('[ImissNuke] Tab menu failed, opening the ComfyUI search:', err);
+						try { ImissNukeTabMenu.close(true); } catch (e2) {}
+					}
 				}
 				if (!menu) {
 					try {
@@ -6335,8 +6343,29 @@
 			try { localStorage.setItem(IN_TAB_KEY, JSON.stringify(ImissNukeTabMenu.mem())); } catch (e) {}
 		}
 
-		static star(type) {
+		/* ⚑ v2.7.0 — las ★ las comparte el Hotbox. Jorge: "una regla de que si
+		   las tienen las dos la memoria de estrellas que se haga un merge y se
+		   sincronice". El Hotbox (1.2.9) escribe `fav` de esta misma llave
+		   —sólo `fav`, con `v` 1— en la misma página, donde no llega ningún
+		   evento `storage`. Así que `fav` se vuelve a leer de localStorage antes
+		   de leerlo o guardarlo aquí: una copia vieja nunca pisa una estrella
+		   recién puesta o quitada allá. No cambies la forma de `fav` ni `v` sin
+		   avisarle al Hotbox: deja de sincronizar con una `v` que no conoce. */
+		static freshFav() {
 			const m = ImissNukeTabMenu.mem();
+			try {
+				const raw = localStorage.getItem(IN_TAB_KEY);
+				if (raw && raw !== ImissNukeTabMenu._favRaw) {
+					const s = JSON.parse(raw);
+					if (s && typeof s === 'object' && Array.isArray(s.fav)) m.fav = s.fav.filter(t => typeof t === 'string');
+				}
+				ImissNukeTabMenu._favRaw = raw;
+			} catch (e) {}
+			return m;
+		}
+
+		static star(type) {
+			const m = ImissNukeTabMenu.freshFav();
 			const i = m.fav.indexOf(type);
 			if (i >= 0) m.fav.splice(i, 1); else m.fav.push(type);
 			ImissNukeTabMenu.save();
@@ -6344,7 +6373,7 @@
 		}
 
 		static used(type) {
-			const m = ImissNukeTabMenu.mem();
+			const m = ImissNukeTabMenu.freshFav();
 			m.use[type] = (+m.use[type] || 0) + 1;
 			m.last[type] = Date.now();
 			ImissNukeTabMenu.prune(m);
@@ -6353,7 +6382,7 @@
 
 		// `type` quedó conectado después de un `after`: eso es lo que sigue
 		static pair(after, type) {
-			const m = ImissNukeTabMenu.mem();
+			const m = ImissNukeTabMenu.freshFav();
 			const a = m.after[after] = (m.after[after] && typeof m.after[after] === 'object') ? m.after[after] : {};
 			a[type] = (+a[type] || 0) + 1;
 			ImissNukeTabMenu.prune(m);
@@ -6873,6 +6902,360 @@
 		}
 	}
 
+	/* ⚑⚑ v2.7.0 (2026-11-17) — Jorge: "ahora el sistema de estrellas quiero que
+	 * tmb esté en el default ComfyUI's search, y quiero que en el settings
+	 * tengas la opción de usar el original o el nuestro".
+	 *
+	 * La ★ también vive en el buscador de ComfyUI (doble clic, o Tab con
+	 * Settings › Tab Search en ComfyUI): una estrella al final de cada fila,
+	 * Ctrl+Enter marca la iluminada, y las favoritas que coinciden bien con lo
+	 * escrito suben arriba (con el campo vacío, primero todas). Son LAS MISMAS
+	 * estrellas del menú del Tab (`fav` de 'imissnuke-tab-memory'): la que
+	 * marcas en uno sale en el otro.
+	 *
+	 * ⚑ Cómo llega, porque ComfyUI no da API para esto. Su buscador (medido en
+	 * 1.43.18 y 1.58.5; la 1.52.7 de Linux queda en medio) pide la lista a
+	 * `nodeDefStore.nodeSearchService.searchNode()`, y con el campo vacío lee
+	 * `topNodeDefs`. Al store se llega por el pinia de la app de Vue
+	 * (`#vue-app.__vue_app__`). `searchNode` se envuelve en el PROTOTIPO, así
+	 * que un servicio recién hecho también pasa por aquí, y el envoltorio sólo
+	 * REORDENA el arreglo que ComfyUI ya armó: no agrega ni quita nada.
+	 * `topNodeDefs` se lee igual que antes y le pone las ★ delante. Cada fila
+	 * es un [role=option] dentro de la lista que su input nombra en
+	 * aria-controls; su número (id …-N) es su lugar en esa lista, y se
+	 * confirma con el nombre que muestra.
+	 * Si algo de esto no está (otro frontend), no pasa nada: el buscador queda
+	 * como siempre. Con ImissNuke apagado, también.
+	 */
+	const IN_CSEARCH = {
+		lists: [],              // the last arrays handed to the search box, newest first
+		tops: new WeakSet(),    // stores whose topNodeDefs already go through top()
+		list: null,             // the result list being watched, and its observer
+		mo: null,
+		star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">'
+			+ '<polygon points="12 2.8 14.9 8.9 21.6 9.6 16.6 14.1 18 20.7 12 17.3 6 20.7 7.4 14.1 2.4 9.6 9.1 8.9"/></svg>',
+
+		on() { return config.masterEnabled !== false; },
+
+		pinia() {
+			try {
+				const el = document.getElementById('vue-app');
+				const va = el && el.__vue_app__;
+				return (va && va.config && va.config.globalProperties && va.config.globalProperties.$pinia) || null;
+			} catch (e) { return null; }
+		},
+
+		// Idempotent: run at start, again a little later, and whenever a search
+		// box gets the focus (a store made on first use is caught there)
+		hook() {
+			const p = IN_CSEARCH.pinia();
+			if (!p || !p._s) return false;
+			try {
+				const nd = p._s.get('nodeDef');
+				const svc = nd && nd.nodeSearchService;
+				const proto = svc && Object.getPrototypeOf(svc);
+				if (proto && typeof proto.searchNode === 'function' && !proto.searchNode.__imissNuke) {
+					const orig = proto.searchNode;
+					const wrapped = function (query) {
+						return IN_CSEARCH.order(orig.apply(this, arguments), query);
+					};
+					wrapped.__imissNuke = true;
+					proto.searchNode = wrapped;
+				}
+			} catch (e) {}
+			/* ⚑ Un store se hace la primera vez que alguien lo usa: en 1.43 el de
+			   topNodeDefs nace al abrir el buscador, y la lista vacía se arma en
+			   ese mismo instante, antes de que el foco llegue aquí. Así que se
+			   le espera en la puerta: pinia lo anota en `_s` ANTES de llenarlo,
+			   y lo llena con una asignación simple, que pasa por este setter. */
+			if (p._s.set && !p._s.set.__imissNuke) {
+				const set = p._s.set;
+				const mine = function (id, st) {
+					const r = set.apply(this, arguments);
+					try { IN_CSEARCH.early(st); } catch (e) {}
+					return r;
+				};
+				mine.__imissNuke = true;
+				p._s.set = mine;
+			}
+			// the stores only: a new one appears when ComfyUI first uses it
+			if (p._s.size === IN_CSEARCH._stores) return true;
+			IN_CSEARCH._stores = p._s.size;
+			try {
+				p._s.forEach((st) => {
+					const raw = st && st.__v_raw;
+					if (!raw || IN_CSEARCH.tops.has(raw)) return;
+					const d = Object.getOwnPropertyDescriptor(raw, 'topNodeDefs');
+					const ref = d && d.value;
+					if (!d || !d.configurable || !d.writable || !ref || typeof ref !== 'object' || !('value' in ref)) return;
+					raw.topNodeDefs = IN_CSEARCH.wrap(ref);
+					IN_CSEARCH.tops.add(raw);
+				});
+			} catch (e) {}
+			return true;
+		},
+
+		/* The store's own computed, worn by a ref of ours: Vue unwraps it as
+		   before (reading it still tracks the original), only the array comes
+		   back through top(). `effect` is passed on, because pinia's
+		   storeToRefs asks every value of a store for it. */
+		wrap(ref) {
+			return {
+				__v_isRef: true,
+				__imissNuke: true,
+				get value() { return IN_CSEARCH.top(ref.value); },
+				set value(v) { try { ref.value = v; } catch (e) {} },
+				get effect() { return ref.effect; },
+				get dep() { return ref.dep; }
+			};
+		},
+
+		// A store being made: if it brings a topNodeDefs, every assignment
+		// lands in this setter (pinia assigns its values twice: measured on
+		// 1.43, the second one used to put the bare computed back) and the
+		// store keeps wrap(it). One that does not loses the setter before the
+		// end of the same task; meanwhile it reads as an empty list, never
+		// undefined (storeToRefs reads every key of a store), and hidden.
+		early(st) {
+			const raw = st && st.__v_raw;
+			if (!raw || IN_CSEARCH.tops.has(raw) || Object.prototype.hasOwnProperty.call(raw, 'topNodeDefs')) return;
+			let came = false, cur = null;
+			const none = [];
+			const desc = (shown) => ({
+				configurable: true, enumerable: shown,
+				get() { return came ? cur : none; },
+				set(v) {
+					const first = !came;
+					came = true;
+					const ok = !!v && typeof v === 'object' && 'value' in v;
+					cur = ok && !v.__imissNuke ? IN_CSEARCH.wrap(v) : v;
+					if (ok) IN_CSEARCH.tops.add(raw);
+					if (first) Object.defineProperty(raw, 'topNodeDefs', desc(true));
+				}
+			});
+			Object.defineProperty(raw, 'topNodeDefs', desc(false));
+			Promise.resolve().then(() => {
+				if (came) return;
+				const d = Object.getOwnPropertyDescriptor(raw, 'topNodeDefs');
+				if (d && d.get) delete raw.topNodeDefs;
+			});
+		},
+
+		keep(list) {
+			if (Array.isArray(list) && list.length) {
+				IN_CSEARCH.lists = [list].concat(IN_CSEARCH.lists.filter(l => l !== list)).slice(0, 4);
+				// a box that opened without taking the focus (no focusin) is found here
+				if (!IN_CSEARCH._find) {
+					IN_CSEARCH._find = requestAnimationFrame(() => {
+						IN_CSEARCH._find = 0;
+						const box = document.querySelector('input[role="combobox"][aria-controls]');
+						if (box) IN_CSEARCH.watch(box);
+					});
+				}
+			}
+			return list;
+		},
+
+		// What was typed: starred nodes that match it well go first. A loose
+		// match keeps its place, as in the Tab menu.
+		order(r, query) {
+			if (!Array.isArray(r) || !IN_CSEARCH.on()) return IN_CSEARCH.keep(r);
+			const fav = new Set(ImissNukeTabMenu.freshFav().fav);
+			if (!fav.size) return IN_CSEARCH.keep(r);
+			const q = String(typeof query === 'string' ? query : '').trim().toLowerCase().replace(/\s+/g, ' ');
+			ImissNukeTabMenu.catalog();
+			const by = ImissNukeTabMenu._byType;
+			const good = (d) => {
+				if (!q) return true;
+				const e = by && by.get(d.name);
+				return !!e && ImissNukeTabMenu.text(e, q, q.replace(/ /g, ''), q.split(' ')) >= 270;
+			};
+			const head = [], rest = [];
+			for (const d of r) ((d && fav.has(d.name) && good(d)) ? head : rest).push(d);
+			return IN_CSEARCH.keep(head.length ? head.concat(rest) : r);
+		},
+
+		// Nothing typed: every starred node first, in the order you starred them
+		top(list) {
+			if (!Array.isArray(list) || !IN_CSEARCH.on()) return IN_CSEARCH.keep(list);
+			const fav = ImissNukeTabMenu.freshFav().fav;
+			if (!fav.length) return IN_CSEARCH.keep(list);
+			let all = null;
+			try {
+				const nd = IN_CSEARCH.pinia()._s.get('nodeDef');
+				all = nd && nd.nodeDefsByName;
+			} catch (e) {}
+			const have = new Map(list.map(d => [d && d.name, d]));
+			const head = [];
+			for (const t of fav) {
+				const d = have.get(t) || (all && all[t]);
+				if (d && !d.deprecated && !d.dev_only) head.push(d);
+			}
+			if (!head.length) return IN_CSEARCH.keep(list);
+			const names = new Set(head.map(d => d.name));
+			return IN_CSEARCH.keep(head.concat(list.filter(d => !(d && names.has(d.name)))));
+		},
+
+		// Which node a row shows: its place in the list, checked against the
+		// name it shows (a category filter can thin the list out)
+		rowType(row) {
+			const text = String(row.textContent || '').replace(/^\s+/, '');
+			const fits = (d) => d && typeof d.display_name === 'string' && d.display_name && text.indexOf(d.display_name) === 0;
+			const m = /(\d+)$/.exec(row.id || '');
+			if (m) for (const L of IN_CSEARCH.lists) { const d = L[+m[1]]; if (fits(d)) return d.name; }
+			let best = null;
+			for (const L of IN_CSEARCH.lists) {
+				for (const d of L) if (fits(d) && (!best || d.display_name.length > best.display_name.length)) best = d;
+			}
+			return best ? best.name : null;
+		},
+
+		listOf(input) {
+			const id = input && input.getAttribute && input.getAttribute('aria-controls');
+			const list = id ? document.getElementById(id) : null;
+			return list && list.isConnected ? list : null;
+		},
+
+		paint(list) {
+			if (!list) return;
+			const stars = list.querySelectorAll('.in-cs-star');
+			if (!IN_CSEARCH.on()) { stars.forEach(s => s.remove()); return; }
+			const fav = new Set(ImissNukeTabMenu.freshFav().fav);
+			list.querySelectorAll('[role="option"]').forEach(row => {
+				let s = null;
+				for (const c of row.children) if (c.classList && c.classList.contains('in-cs-star')) { s = c; break; }
+				const type = IN_CSEARCH.rowType(row);
+				if (!type) { if (s) s.remove(); return; }
+				if (!s) {
+					s = document.createElement('span');
+					s.className = 'in-cs-star';
+					s.setAttribute('role', 'button');
+					s.innerHTML = IN_CSEARCH.star;
+					row.appendChild(s);
+				}
+				const on = fav.has(type);
+				const title = on ? 'Unstar (Ctrl+Enter)' : 'Star: it comes first next time (Ctrl+Enter)';
+				if (s.getAttribute('data-type') !== type) s.setAttribute('data-type', type);
+				if (s.classList.contains('on') !== on) s.classList.toggle('on', on);
+				if (s.getAttribute('title') !== title) s.setAttribute('title', title);
+			});
+		},
+
+		// our own stars changing is not a reason to paint again
+		ours(rec) {
+			const mine = (n) => n && n.nodeType === 1 && n.classList && (n.classList.contains('in-cs-star') || !!(n.closest && n.closest('.in-cs-star')));
+			if (rec.type === 'attributes' || rec.type === 'characterData') return mine(rec.target) || mine(rec.target && rec.target.parentElement);
+			const nodes = [...rec.addedNodes, ...rec.removedNodes];
+			return nodes.length > 0 && nodes.every(mine);
+		},
+
+		watch(input) {
+			const list = IN_CSEARCH.listOf(input);
+			if (!list) return;
+			if (list !== IN_CSEARCH.list) {
+				IN_CSEARCH.unwatch();
+				IN_CSEARCH.list = list;
+				IN_CSEARCH.mo = new MutationObserver((recs) => {
+					if (!list.isConnected) { IN_CSEARCH.unwatch(); return; }
+					if (recs.every(IN_CSEARCH.ours)) return;
+					IN_CSEARCH.soon();
+				});
+				IN_CSEARCH.mo.observe(list, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['id', 'aria-selected'] });
+			}
+			IN_CSEARCH.soon();
+		},
+
+		unwatch() {
+			if (IN_CSEARCH.mo) { try { IN_CSEARCH.mo.disconnect(); } catch (e) {} }
+			IN_CSEARCH.mo = null;
+			IN_CSEARCH.list = null;
+		},
+
+		soon() {
+			if (IN_CSEARCH._raf) return;
+			IN_CSEARCH._raf = requestAnimationFrame(() => {
+				IN_CSEARCH._raf = 0;
+				if (IN_CSEARCH.list) IN_CSEARCH.paint(IN_CSEARCH.list);
+			});
+		},
+
+		toggle(type) {
+			if (!type) return;
+			ImissNukeTabMenu.star(type);
+			if (IN_CSEARCH.list) IN_CSEARCH.paint(IN_CSEARCH.list);
+		},
+
+		css() {
+			if (document.getElementById('imissnuke-csearch-style')) return;
+			const st = document.createElement('style');
+			st.id = 'imissnuke-csearch-style';
+			st.textContent = `
+[role="option"] > .in-cs-star{flex:none;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;margin-left:6px;border-radius:6px;color:#8b8b94;opacity:0;cursor:pointer;transition:opacity .12s,color .12s,background-color .12s}
+[role="option"]:hover > .in-cs-star,[role="option"][aria-selected="true"] > .in-cs-star{opacity:.8}
+[role="option"] > .in-cs-star:hover{opacity:1;color:#fbbf24;background:rgba(251,191,36,.14)}
+[role="option"] > .in-cs-star.on{opacity:1;color:#fbbf24}
+[role="option"] > .in-cs-star svg{display:block;width:15px;height:15px}
+[role="option"] > .in-cs-star.on svg{fill:currentColor}
+li[role="option"]{position:relative}
+li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px 0 0}
+`;
+			document.head.appendChild(st);
+		},
+
+		init() {
+			if (IN_CSEARCH._init) return;
+			IN_CSEARCH._init = true;
+			IN_CSEARCH.css();
+			IN_CSEARCH.hook();
+			setTimeout(IN_CSEARCH.hook, 1500);
+			setTimeout(IN_CSEARCH.hook, 6000);
+			const box = (t) => t && t.matches && t.matches('input[role="combobox"][aria-controls]');
+			// a search box got the focus, or its list just appeared (PrimeVue
+			// names it in aria-controls only once it is open)
+			const seen = (e) => { if (box(e.target)) { IN_CSEARCH.hook(); IN_CSEARCH.watch(e.target); } };
+			document.addEventListener('focusin', seen, true);
+			document.addEventListener('input', seen, true);
+			// ⚑ En `window` y en captura: Ctrl+Enter es "Queue Prompt" de ComfyUI.
+			// En el buscador marca la ★ de la fila iluminada y nunca encola.
+			window.addEventListener('keydown', (e) => {
+				if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+				if (!IN_CSEARCH.on() || !box(e.target)) return;
+				const list = IN_CSEARCH.listOf(e.target);
+				if (!list || !list.querySelector('[role="option"]')) return;
+				e.preventDefault();
+				e.stopPropagation();
+				e.stopImmediatePropagation();
+				if (list !== IN_CSEARCH.list) IN_CSEARCH.watch(e.target);
+				const ad = e.target.getAttribute('aria-activedescendant');
+				const row = (ad && document.getElementById(ad))
+					|| list.querySelector('[role="option"][aria-selected="true"], [role="option"][data-p-focused="true"]');
+				if (row) IN_CSEARCH.toggle(IN_CSEARCH.rowType(row));
+			}, true);
+			// A star is not the row: the click stars it and never adds the node,
+			// and the field keeps the focus. A press that began on the star
+			// counts as the star's even if the pointer slips onto the row before
+			// it lets go (then the click lands on the row, or on the list).
+			const at = (e) => (e.target && e.target.closest) ? e.target.closest('.in-cs-star') : null;
+			let pressed = null;
+			const near = (t) => !!(pressed && pressed.isConnected && t && t.nodeType === 1
+				&& ((pressed.parentNode && pressed.parentNode.parentNode && pressed.parentNode.parentNode.contains(t)) || t.contains(pressed)));
+			const stop = (e) => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); };
+			const swallow = (e) => {
+				const s = at(e);
+				if (e.type === 'pointerdown' || e.type === 'mousedown') pressed = s || (e.type === 'pointerdown' ? null : pressed);
+				if (s || ((e.type === 'pointerup' || e.type === 'mouseup') && near(e.target))) stop(e);
+			};
+			['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dblclick'].forEach(t => document.addEventListener(t, swallow, true));
+			document.addEventListener('click', (e) => {
+				const s = at(e) || (near(e.target) ? pressed : null);
+				pressed = null;
+				if (!s) return;
+				stop(e);
+				IN_CSEARCH.toggle(s.getAttribute('data-type'));
+			}, true);
+		}
+	};
+
 	// (Nota: NukePipeRenderer se gestiona exclusivamente en ImissNuke_Lines.js)
 
 	// ---- PANEL DE CONFIGURACIÓN TOPBAR & TARJETA DE SHORTCUTS ----
@@ -6951,6 +7334,9 @@
 		swap: '<path d="M16 3l4 4-4 4"/><path d="M20 7H4"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h16"/>',
 		splice: '<path d="M2 12h5M17 12h5"/><rect x="7" y="8" width="10" height="8" rx="2"/><path d="M12 2v3"/>',
 		play: '<polygon points="6 4 20 12 6 20 6 4"/>',
+		// v2.7.0: the GIF-on-hover switch beside it
+		image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/>',
+		imageOff: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/><line x1="2" y1="2" x2="22" y2="22"/>',
 		dropWire: '<path d="M2 19h20"/><rect x="8" y="3" width="8" height="7" rx="1.5"/><path d="M12 10v5M9.5 12.5L12 15l2.5-2.5"/>',
 		dropSwap: '<rect x="3" y="3" width="8" height="7" rx="1.5"/><rect x="13" y="14" width="8" height="7" rx="1.5"/><path d="M15 6.5h2.5a2 2 0 0 1 2 2V11M9 17.5H6.5a2 2 0 0 1-2-2V13"/>',
 		bookmark: '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
@@ -7792,6 +8178,10 @@
 					tip: 'Graphite, Slate or Plum, and how light. Off: the ComfyUI theme.' },
 				{ key: 'nukeGroupsEnabled', icon: 'group', label: 'Backdrops', kind: 'toggle',
 					tip: 'Groups as Nuke backdrops, with run / bypass / mute buttons.' },
+				// v2.7.0 — Jorge: "la opción de usar el original o el nuestro"
+				{ key: 'tabSearch', icon: 'search', label: 'Tab Search', kind: 'cycle',
+					opts: ['imissnuke', 'comfyui'], names: ['ImissNuke', 'ComfyUI'],
+					tip: "Tab opens ImissNuke's menu or ComfyUI's search. Both have the ★." },
 				{ key: 'blockOutputDropSearch', icon: 'searchOff', label: 'Output Drop', kind: 'toggle',
 					onText: 'Search Blocked', offText: 'Search Opens',
 					tip: 'A wire dropped on empty canvas opens the search, or nothing.' }
@@ -7994,6 +8384,7 @@
 			if (!modal) return;
 			if (ImissNukeUI._tip) ImissNukeUI._tip.classList.remove('on');
 			const on = config.masterEnabled !== false;
+			const hov = config.hoverGifs !== false;
 			const keysOpen = !!ImissNukeUI._keysOpen;
 			const nMod = Object.keys(keymapOverrides(keymap)).length;
 			const kmsg = ImissNukeUI._kmsg, msg = ImissNukeUI._msg;
@@ -8026,7 +8417,10 @@
 							+ `<span>${ImissNukeUI.KEYS.length} keys${nMod ? ` <small>· ${nMod} changed</small>` : ''}</span>`
 							+ inIco(keysOpen ? 'chevDown' : 'chevRight', 13) + `</button>`
 						// the keys browser: an icon only (the folded panel's text is counted)
-						+ (IN_GIFS.any() ? `<button type="button" class="in-b in-sq" data-in-gifs data-in-tip="Watch every key in action" aria-label="Watch every key in action">${inIco('play', 13)}</button>` : '')
+						+ (IN_GIFS.any() ? `<button type="button" class="in-b in-sq" data-in-gifs data-in-tip="Watch every key in action" aria-label="Watch every key in action">${inIco('play', 13)}</button>`
+							// v2.7.0 — Jorge: "un botón para turn off el hover gifs"
+							+ `<button type="button" class="in-b in-sq${hov ? ' on' : ''}" data-in-gifhover aria-pressed="${hov}" aria-label="GIF on hover"`
+								+ ` data-in-tip="${hov ? 'GIF on hover: on. Click for the text alone' : 'GIF on hover: off. Click to show it again'}">${inIco(hov ? 'image' : 'imageOff', 13)}</button>` : '')
 					+ `</div></div>`
 					+ keyList
 					+ `<label class="in-l">${inIco('bookmark', 14)}<span>Presets</span></label>`
@@ -8110,6 +8504,8 @@
 			}
 			const gb = $('[data-in-gifs]');
 			if (gb) gb.onclick = () => { ImissNukeUI._binding = null; ImissNukeGifs.open(); };
+			const hb = $('[data-in-gifhover]');
+			if (hb) hb.onclick = () => { config.hoverGifs = config.hoverGifs === false; ImissNukeUI.changed('hoverGifs'); };
 			modal.querySelectorAll('[data-in-bind]').forEach(b => {
 				const id = b.getAttribute('data-in-bind');
 				b.onclick = () => {
@@ -8373,7 +8769,8 @@
 					document.body.appendChild(tip);
 				}
 				// a key row: its GIF over the tip, beside the panel (see IN_GIFS)
-				const gif = t.getAttribute('data-in-gif');
+				// (Shortcuts › the picture button turns the GIF off: the text alone)
+				const gif = config.hoverGifs !== false ? t.getAttribute('data-in-gif') : null;
 				const gsrc = gif ? IN_GIFS.src(gif) : '';
 				const text = t.getAttribute('data-in-tip') || '';
 				if (gsrc) {
