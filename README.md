@@ -22,6 +22,7 @@ Restart ComfyUI. The yellow **N** in the top bar opens the settings. Right-click
 | Key | Action | |
 | :-- | :-- | :-- |
 | <kbd>Tab</kbd> | Node Search | Nuke's Tab menu at the cursor: your most used first, ★ favorites |
+| <kbd>Tab</kbd> <kbd>Tab</kbd> | Make It Again | The last node you made from the Tab menu, again, as in Nuke |
 | <kbd>/</kbd> | Find Node | Jump to a node by number or name |
 | <kbd>F</kbd> | Frame | Fit the selection, or the whole graph |
 | <kbd>L</kbd> | Layout | Line up the selection along its wires |
@@ -49,6 +50,10 @@ and those that node packs bring. A subgraph is placed and wired like a node. Ove
 **Suggested for LATENT** (or whatever that node gives) lists what takes it, and a chip on a row names the outputs it
 takes. A typo still finds a node (`previw`, `ksamplr`), and short forms work (`load img`, `ckpt`, `i2v`). This is the
 same search as the Hotbox's, and the two share the stars.
+
+**Tab Tab makes it again.** Press Tab twice quickly, as in Nuke, and the last node you made from the Tab menu (or the
+last subgraph) is made again, at the cursor and wired from the node you are on, just as Enter would. The bottom of the
+menu names it. A slower second Tab only closes the menu.
 
 **The stars work in ComfyUI's own search too** (double-click on the canvas, or Tab with **Tab Search** set to ComfyUI): a ☆ at the end of each row, <kbd>Ctrl</kbd> <kbd>Enter</kbd> stars the lit one (it never queues a run there), and starred nodes that match what you typed come first; with nothing typed, all of them do. They are the same stars as the Tab menu's.
 

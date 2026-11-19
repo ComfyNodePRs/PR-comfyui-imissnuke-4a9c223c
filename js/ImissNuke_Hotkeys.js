@@ -6320,6 +6320,8 @@
 	 * eliges, no dónde cae ni a qué se conecta.
 	 */
 	const IN_TAB_KEY = 'imissnuke-tab-memory';
+	// Tab Tab: how soon the second Tab must come, as Windows' double-click (ms)
+	const IN_TAB_AGAIN_MS = 500;
 
 	/* ⚑ v2.8.0 — lo mismo que el buscador del Hotbox (Jorge: "para que queden
 	   iguales y tengan los mismos features"). Las formas cortas que la gente
@@ -6907,6 +6909,35 @@
 			return node;
 		}
 
+		/* ⚑ v2.9.0 — Jorge: "double tab y crea el mismo nodo que buscaste como
+		   en nuke". Tab Tab: lo último que salió de este menú (nodo o
+		   subgrafo), otra vez, por el mismo camino que Enter: en el cursor y
+		   encadenado al nodo en el que estás. `last` lo escribe sólo este menú
+		   (create y paste); el Hotbox comparte nada más `fav`. Un tipo que ya
+		   no existe (se quitó su pack) se salta y vale el anterior. */
+		static lastMade(st) {
+			const m = st.m, subs = ImissNukeTabMenu._subs || [];
+			const keys = Object.keys(m.last).sort((a, b) => (+m.last[b] || 0) - (+m.last[a] || 0));
+			for (const t of keys) {
+				const sub = t.startsWith('subgraph:');
+				if (sub && !ImissNukeTabMenu._subs) return { type: t, e: null };   // the list is still loading
+				const e = sub ? subs.find(x => x.type === t) : st.cat.find(x => x.type === t);
+				if (e) return { type: t, e };
+			}
+			return null;
+		}
+
+		static async again(st) {
+			let hit = ImissNukeTabMenu.lastMade(st);
+			if (hit && !hit.e) {
+				await ImissNukeTabMenu.subs();
+				hit = ImissNukeTabMenu.lastMade(st);
+			}
+			if (hit && hit.e) return hit.e.sub ? ImissNukeTabMenu.paste(hit.e, st) : ImissNukeTabMenu.create(hit.e, st);
+			ImissNukeTabMenu.drop();
+			return null;
+		}
+
 		// ---- crear ----
 		static create(e, st) {
 			const g = ImissNukeFind.graph();
@@ -7001,15 +7032,17 @@
 			}
 			// ⚑ Cerrado sin elegir: el Tab no deja vivos 45 s un encadenado y
 			// una posición que el siguiente paste se llevaría.
-			if (pop && !keep) {
-				window.__nukeTabAutoConnectSource = null;
-				window.__nukeTabAutoConnectSlot = null;
-				window.__nukeTabAutoConnectTime = null;
-				window.__nukeTabDropPos = null;
-				window.__nukeTabDropTime = null;
-				window.__nukeTabPressAt = null;
-			}
+			if (pop && !keep) ImissNukeTabMenu.drop();
 			ImissNukeTabMenu._st = null;
+		}
+
+		static drop() {
+			window.__nukeTabAutoConnectSource = null;
+			window.__nukeTabAutoConnectSlot = null;
+			window.__nukeTabAutoConnectTime = null;
+			window.__nukeTabDropPos = null;
+			window.__nukeTabDropTime = null;
+			window.__nukeTabPressAt = null;
 		}
 
 		static style() {
@@ -7060,7 +7093,7 @@
 				#imissnuke-tab-menu .in-tab-r.k .in-tab-c { max-width:26%; }
 				#imissnuke-tab-menu .in-tab-g { flex:none; width:14px; height:14px; color:#71717a; }
 				#imissnuke-tab-menu .in-tab-f { margin-top:5px; padding:5px 4px 0; border-top:1px solid rgba(255,255,255,0.08);
-					font-size:10px; color:#71717a; }
+					font-size:10px; color:#71717a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 			`;
 			document.head.appendChild(st);
 		}
@@ -7083,6 +7116,7 @@
 			const st = {
 				q: '', sel: 0, rows: [], cat, m, inGraph, o, src,
 				tab: 'nodes',                     // 'nodes' | 'subs'
+				t0: Date.now(),                   // when the Tab opened it: Tab Tab counts from here
 				fav: new Set(m.fav),
 				srcType: src ? (src.type || src.comfyClass || null) : null,
 				srcName: src ? ImissNukeFind.label(src) : '',
@@ -7099,7 +7133,7 @@
 				+ '<button type="button" role="tab" data-tab-seg="subs" aria-selected="false">Subgraphs</button></div>'
 				+ '<input data-tab-q spellcheck="false" autocomplete="off" placeholder="Node name…">'
 				+ '<div class="in-tab-list" data-tab-list role="listbox"></div>'
-				+ '<div class="in-tab-f" data-tab-foot>Enter create · Ctrl+Enter ★ · Esc close</div>';
+				+ '<div class="in-tab-f" data-tab-foot></div>';
 			document.body.appendChild(pop);
 			const input = pop.querySelector('[data-tab-q]');
 			const list = pop.querySelector('[data-tab-list]');
@@ -7225,6 +7259,13 @@
 				if (r.e.sub) ImissNukeTabMenu.paste(r.e, st);
 				else ImissNukeTabMenu.create(r.e, st);
 			};
+			// The footer names what Tab Tab makes, while there is one
+			const footTo = () => {
+				const hit = ImissNukeTabMenu.lastMade(st);
+				const again = hit && hit.e ? ` · Tab Tab: ${hit.e.name}` : ' · Esc close';
+				foot.textContent = (st.tab === 'subs' ? 'Enter add' : 'Enter create · Ctrl+Enter ★') + again;
+				foot.title = hit && hit.e ? `Press Tab twice to make ${hit.e.name} again` : '';
+			};
 			// Nodes · Subgraphs, as in the Hotbox's search. What you typed stays.
 			const tabTo = (tab) => {
 				if (tab !== 'subs') tab = 'nodes';
@@ -7236,7 +7277,7 @@
 					b.setAttribute('aria-selected', String(on));
 				});
 				input.placeholder = tab === 'subs' ? 'Subgraph name…' : 'Node name…';
-				foot.textContent = tab === 'subs' ? 'Enter add · Esc close' : 'Enter create · Ctrl+Enter ★ · Esc close';
+				footTo();
 				paint();
 				place();
 				if (tab === 'subs' && !ImissNukeTabMenu._subs) {
@@ -7249,7 +7290,8 @@
 				const b = ev.target && ev.target.closest ? ev.target.closest('[data-tab-seg]') : null;
 				if (b) tabTo(b.getAttribute('data-tab-seg'));
 			});
-			ImissNukeTabMenu.subs();   // so the list is there by the time you click
+			// so the list is there by the time you click (and the footer can name a subgraph)
+			ImissNukeTabMenu.subs().then(() => { if (pop.isConnected) footTo(); });
 			ImissNukeTabMenu.loadFreq().then(() => { if (pop.isConnected && st.q.trim()) paint(); });
 
 			input.addEventListener('input', () => { st.q = input.value; st.sel = 0; paint(); place(); });
@@ -7263,6 +7305,14 @@
 				const stop = () => { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); };
 				if (k === 'Escape' || (k === 'Tab' && !ev.ctrlKey && !ev.altKey && !ev.metaKey)) {
 					stop();
+					// Tab Tab: a second Tab right away, nothing typed, makes the last one again.
+					// A held Tab repeats on its own; that is not a second press.
+					if (k === 'Tab' && !ev.repeat && !st.q.trim() && Date.now() - st.t0 <= IN_TAB_AGAIN_MS
+						&& ImissNukeTabMenu.lastMade(st)) {
+						ImissNukeTabMenu.close(true);
+						ImissNukeTabMenu.again(st);
+						return;
+					}
 					ImissNukeTabMenu.close();
 					return;
 				}
@@ -7300,6 +7350,7 @@
 				}
 			}, 50);
 
+			footTo();
 			paint();
 			place();
 			try { input.focus({ preventScroll: true }); } catch (e) {}
@@ -8602,7 +8653,7 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 			return [
 				{ fixed: 'LMB drag', icon: 'box', name: 'Box Select', gif: 'box-select', tip: 'Drag on empty canvas to select.' },
 				{ fixed: 'MMB+LMB', icon: 'zoom', name: 'Smooth Zoom', gif: 'smooth-zoom', tip: 'Drag to zoom. Wacom: pen tip + side button.' },
-				{ fixed: 'Tab', icon: 'search', name: 'Node Search', gif: 'node-search', tip: 'Your most used first. Ctrl+Enter stars a node.' },
+				{ fixed: 'Tab', icon: 'search', name: 'Node Search', gif: 'node-search', tip: 'Most used first. Tab Tab repeats the last. Ctrl+Enter stars.' },
 				{ id: 'find', icon: 'hash', name: 'Find Node', gif: 'find-node', tip: 'Jump to a node by number or name.' },
 				{ id: 'frame', icon: 'frame', name: 'Frame', gif: 'frame', tip: 'Fit the selection, or the whole graph.' },
 				{ id: 'layout', icon: 'layout', name: 'Layout', gif: 'layout', tip: 'Line up the selection along its wires.' },
