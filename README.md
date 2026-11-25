@@ -21,7 +21,7 @@ Restart ComfyUI. The yellow **N** in the top bar opens the settings. Right-click
 
 | Key | Action | |
 | :-- | :-- | :-- |
-| <kbd>Tab</kbd> | Node Search | Nuke's Tab menu at the cursor: your most used first, ★ favorites |
+| <kbd>Tab</kbd> | Node Search | ComfyUI's search at the cursor, with ★ favorites, or Nuke's Tab menu (**Tab Search**) |
 | <kbd>Tab</kbd> <kbd>Tab</kbd> | Make It Again | The last node you made from the Tab menu, again, as in Nuke |
 | <kbd>/</kbd> | Find Node | Jump to a node by number or name |
 | <kbd>F</kbd> | Frame | Fit the selection, or the whole graph |
@@ -43,7 +43,7 @@ Restart ComfyUI. The yellow **N** in the top bar opens the settings. Right-click
 
 **Remap any key** from the panel: click its key, press the new one. A key already in use trades places.
 
-**Tab learns.** Type a few letters (`vd` is VAE Decode, `clte` CLIP Text Encode) and what you create most rises to the top. <kbd>Ctrl</kbd> <kbd>Enter</kbd> or the ☆ stars a node, and starred nodes come first. Over a node, or with one selected, the field starts with what usually comes after it: what you have wired after it before, and what the open graph wires after it. A name with no match opens ComfyUI's own search with what you typed. All of this is kept in your browser, so on a shared ComfyUI everyone has their own.
+**Tab learns** when **Tab Search** is set to ImissNuke (out of the box, Tab opens ComfyUI's search). Type a few letters (`vd` is VAE Decode, `clte` CLIP Text Encode) and what you create most rises to the top. <kbd>Ctrl</kbd> <kbd>Enter</kbd> or the ☆ stars a node, and starred nodes come first. Over a node, or with one selected, the field starts with what usually comes after it: what you have wired after it before, and what the open graph wires after it. A name with no match opens ComfyUI's own search with what you typed. All of this is kept in your browser, so on a shared ComfyUI everyone has their own.
 
 **Nodes or Subgraphs.** Two buttons above the field switch between nodes and subgraphs: ComfyUI's ready-made ones
 and those that node packs bring. A subgraph is placed and wired like a node. Over a node, with nothing typed,
@@ -55,7 +55,7 @@ same search as the Hotbox's, and the two share the stars.
 last subgraph) is made again, at the cursor and wired from the node you are on, just as Enter would. The bottom of the
 menu names it. A slower second Tab only closes the menu.
 
-**The stars work in ComfyUI's own search too** (double-click on the canvas, or Tab with **Tab Search** set to ComfyUI): a ☆ at the end of each row, <kbd>Ctrl</kbd> <kbd>Enter</kbd> stars the lit one (it never queues a run there), and starred nodes that match what you typed come first; with nothing typed, all of them do. They are the same stars as the Tab menu's.
+**The stars work in ComfyUI's own search too** (Tab, out of the box, or a double-click on the canvas): a ☆ at the end of each row, <kbd>Ctrl</kbd> <kbd>Enter</kbd> stars the lit one (it never queues a run there), and starred nodes that match what you typed come first; with nothing typed, all of them do. They are the same stars as the Tab menu's.
 
 ## Every key, moving
 
@@ -115,8 +115,8 @@ them to ImissNuke as `window.__imissNukeGifs = { <key>: address }`. `python tool
 
 **D Key** Bypass or Mute · **Nuke Pipes** straight wires with 45° bends · **Wire Color** type colors or all black ·
 **Node Color** a colored header over a dark body, or the whole node (switching moves the colored nodes of the open graph too) ·
-**Canvas** the graph background in Graphite, Slate or Plum, with a slider for how light (Off keeps the ComfyUI theme) ·
-**Backdrops** groups drawn as Nuke backdrops · **Tab Search** what Tab opens: ImissNuke's menu or ComfyUI's search, both with the
+**Canvas** the graph background in Graphite, Slate or Plum, with a slider for how light (Off keeps the ComfyUI theme), and a button that turns the grid off for a plain canvas ·
+**Backdrops** groups drawn as Nuke backdrops · **Tab Search** what Tab opens: ComfyUI's search (the default) or ImissNuke's menu, both with the
 stars · **Output Drop** what a wire dropped on empty canvas does.
 
 Hover any row in the panel for a one-line tip.

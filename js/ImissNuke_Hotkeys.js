@@ -103,7 +103,9 @@
 		blockOutputDropSearch: false,  // true = an output wire dropped on empty canvas opens nothing
 		canvasTone: 'off',             // 'off' (the ComfyUI theme) | 'graphite' | 'slate' | 'plum'
 		canvasLevel: 35,               // 0..100, how light the tone is (35 ≈ ComfyUI's own dark)
-		tabSearch: 'imissnuke',        // what Tab opens: 'imissnuke' (ImissNukeTabMenu) | 'comfyui' (its search)
+		canvasGrid: true,              // false: no grid, a plain canvas (any tone, Off too)
+		// v2.10.0 — Jorge: "tab search comfyui por default"
+		tabSearch: 'comfyui',          // what Tab opens: 'comfyui' (its search, with the ★) | 'imissnuke' (ImissNukeTabMenu)
 		hoverGifs: true                // a key row in the panel shows its GIF on hover (false: the text alone)
 	};
 
@@ -148,6 +150,19 @@
 			}
 			if (raw) saved = JSON.parse(raw);
 		} catch (e) { saved = null; }
+		/* ⚑ v2.10.0 — Tab abre el buscador de ComfyUI por default. saveConfig
+		   guarda todas las llaves, así que un 'imissnuke' guardado puede ser
+		   sólo el default de antes: pasa a 'comfyui' una vez. Si luego eliges
+		   ImissNuke, se queda (la marca ya está puesta). */
+		try {
+			if (!localStorage.getItem('imissnuke-tabsearch-291')) {
+				localStorage.setItem('imissnuke-tabsearch-291', '1');
+				if (saved && typeof saved === 'object' && saved.tabSearch === 'imissnuke') {
+					saved.tabSearch = 'comfyui';
+					migrated = true;
+				}
+			}
+		} catch (e) {}
 		const user = { ...USER_DEFAULTS };
 		if (saved && typeof saved === 'object') {
 			for (const k of Object.keys(USER_DEFAULTS)) {
@@ -7790,6 +7805,9 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 		swap: '<path d="M16 3l4 4-4 4"/><path d="M20 7H4"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h16"/>',
 		splice: '<path d="M2 12h5M17 12h5"/><rect x="7" y="8" width="10" height="8" rx="2"/><path d="M12 2v3"/>',
 		play: '<polygon points="6 4 20 12 6 20 6 4"/>',
+		// v2.10.0: the Canvas grid switch
+		grid: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
+		gridOff: '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="2" y1="2" x2="22" y2="22"/>',
 		// v2.7.0: the GIF-on-hover switch beside it
 		image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/>',
 		imageOff: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/><line x1="2" y1="2" x2="22" y2="22"/>',
@@ -8121,6 +8139,10 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 	 *   mientras haya tono. Con zoom ≥ 1.5 LiteGraph no pinta el fondo y se
 	 *   ve el <canvas> mismo: también lleva el color.
 	 * ⚑ Sigue al master como las pipes: ImissNuke off = ComfyUI tal cual.
+	 * ⚑ v2.10.0 — Jorge: "dentro de canvas quiero un botón para apagar el
+	 *   grid como para dejarlo plain". El grid es `background_image` (la
+	 *   paleta lo reescribe igual que el color): otro accessor, que devuelve
+	 *   '' con el grid apagado. Vale con cualquier tono y con Off.
 	 * ===================================================================== */
 	const IN_CANVAS = {
 		tones: [
@@ -8142,6 +8164,9 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 		current() {
 			return config.masterEnabled === false ? '' : this.color(config.canvasTone, config.canvasLevel);
 		},
+		plain() {
+			return config.masterEnabled !== false && config.canvasGrid === false;
+		},
 		// a swatch: the real color at the bottom, a lighter sheen of the same
 		// tone on top, so the three hues read even when the canvas is very dark
 		swatch(id, level) {
@@ -8160,6 +8185,17 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 					});
 					c.__inBg = true;
 				} catch (e) { return; }
+			}
+			if (!c.__inGrid) {
+				let img = c.background_image;
+				try {
+					Object.defineProperty(c, 'background_image', {
+						configurable: true, enumerable: true,
+						get: () => IN_CANVAS.plain() ? '' : img,
+						set: (v) => { img = v; }
+					});
+					c.__inGrid = true;
+				} catch (e) {}
 			}
 			const col = this.current();
 			try {
@@ -8631,7 +8667,7 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 					opts: ['header', 'full'], names: ['Header Only', 'Full'],
 					tip: 'Colored title over a dark body, or the whole node. Moves this graph.' },
 				{ key: 'canvasTone', icon: 'canvasBg', label: 'Canvas', kind: 'canvas',
-					tip: 'Graphite, Slate or Plum, and how light. Off: the ComfyUI theme.' },
+					tip: 'Graphite, Slate or Plum, how light, and the grid. Off: ComfyUI theme.' },
 				{ key: 'nukeGroupsEnabled', icon: 'group', label: 'Backdrops', kind: 'toggle',
 					tip: 'Groups as Nuke backdrops, with run / bypass / mute buttons.' },
 				// v2.7.0 — Jorge: "la opción de usar el original o el nuestro"
@@ -8757,7 +8793,7 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 			// Canvas: Off + three tones, each swatch shown at the level in use;
 			// the slider (only with a tone on) runs that tone dark → light
 			if (r.kind === 'canvas') {
-				const cur = IN_CANVAS.tone(config.canvasTone), lv = config.canvasLevel;
+				const cur = IN_CANVAS.tone(config.canvasTone), lv = config.canvasLevel, grid = config.canvasGrid !== false;
 				const sw = (id, name, bg) => `<button type="button" class="in-sw${(cur ? cur.id : 'off') === id ? ' on' : ''}${bg ? '' : ' none'}"`
 					+ ` data-in-tone="${id}" data-in-tip="${name}" aria-label="${name}"${bg ? ` style="${bg}"` : ''}></button>`;
 				return `<div class="in-cv">`
@@ -8765,7 +8801,11 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 						+ IN_CANVAS.tones.map(t => sw(t.id, t.name, IN_CANVAS.swatch(t.id, lv))).join('')
 						// the tone's name only while one is on: Off is the slashed swatch
 						// (the folded panel stays under SM's 330-character rule)
-						+ (cur ? `<span class="in-cv-n">${cur.name}</span>` : '') + `</div>`
+						+ (cur ? `<span class="in-cv-n">${cur.name}</span>` : '')
+						// v2.10.0 — the grid on / off: an icon, like the GIF-on-hover switch
+						+ `<button type="button" class="in-b in-sq in-grid${grid ? ' on' : ''}" data-in-grid aria-pressed="${grid}" aria-label="Grid"`
+							+ ` data-in-tip="${grid ? 'Grid: on. Click for a plain canvas' : 'Grid: off. Click to show it again'}">${inIco(grid ? 'grid' : 'gridOff', 13)}</button>`
+						+ `</div>`
 					+ (cur ? `<div class="in-sl"><input type="range" min="0" max="100" step="1" value="${lv}" data-in-level aria-label="How light"`
 						+ ` style="--a:${IN_CANVAS.color(cur.id, 0)};--b:${IN_CANVAS.color(cur.id, 100)}">`
 						+ `<span class="in-sl-v">${lv}</span></div>` : '')
@@ -8928,6 +8968,8 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 					ImissNukeUI.changed('canvasTone');
 				};
 			});
+			const gr = $('[data-in-grid]');
+			if (gr) gr.onclick = () => { config.canvasGrid = config.canvasGrid === false; ImissNukeUI.changed('canvasGrid'); };
 			const lvl = $('[data-in-level]');
 			if (lvl) {
 				// live while dragging: the canvas, the swatches and the number;
