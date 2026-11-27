@@ -117,7 +117,7 @@ them to ImissNuke as `window.__imissNukeGifs = { <key>: address }`. `python tool
 **Node Color** a colored header over a dark body, or the whole node (switching moves the colored nodes of the open graph too) ·
 **Canvas** the graph background in Graphite, Slate or Plum, with a slider for how light (Off keeps the ComfyUI theme), and a button that turns the grid off for a plain canvas ·
 **Backdrops** groups drawn as Nuke backdrops · **Tab Search** what Tab opens: ComfyUI's search (the default) or ImissNuke's menu, both with the
-stars · **Output Drop** what a wire dropped on empty canvas does.
+stars; the icon beside it stops a double-click on empty canvas from opening the search · **Output Drop** what a wire dropped on empty canvas does.
 
 Hover any row in the panel for a one-line tip.
 

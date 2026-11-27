@@ -106,6 +106,7 @@
 		canvasGrid: true,              // false: no grid, a plain canvas (any tone, Off too)
 		// v2.10.0 — Jorge: "tab search comfyui por default"
 		tabSearch: 'comfyui',          // what Tab opens: 'comfyui' (its search, with the ★) | 'imissnuke' (ImissNukeTabMenu)
+		blockDblClickSearch: false,    // true = a double-click on empty canvas (or a group's body) opens nothing
 		hoverGifs: true                // a key row in the panel shows its GIF on hover (false: the text alone)
 	};
 
@@ -1595,6 +1596,7 @@
 			// el `linkConnector` del canvas para llegar a su prototipo, así que
 			// también se reintenta en los dos timeouts de abajo: es idempotente.
 			ImissNukeManager.setupLinkReleaseBlock();
+			ImissNukeManager.setupDblClickBlock();
 			ImissNukeManager.setupTabSearch(config.tabForSearch);
 			// v2.7.0 — the ★ in ComfyUI's own search too (see IN_CSEARCH)
 			try { IN_CSEARCH.init(); } catch (e) { console.warn('[ImissNuke] stars in the ComfyUI search:', e); }
@@ -2087,6 +2089,45 @@
 			window.addEventListener('keyup', (e) => {
 				if (e.key === 'Escape') setTimeout(checkAndClean, 20);
 			}, { capture: true, passive: true });
+		}
+
+		/* ---- 3B. DOBLE CLICK SIN BUSCADOR (v2.11.0) ----
+		 * Jorge: "teníamos un bloqueador del doble click … lo podemos tener
+		 * como un toggle bonito ahí al lado del ComfySearch". Volvió (se fue en
+		 * v2, ver CONFIG) sólo con la mitad que funcionaba, la de v17.99: el
+		 * frontend abre su buscador desde el evento 'litegraph:canvas'
+		 * (subType 'empty-double-click'), que se despacha en el canvas y lo
+		 * oye en `document` (fase de burbuja). Este oyente va en `document`
+		 * en CAPTURA, así que corre antes y lo puede parar. Medido en 1.43.18
+		 * y 1.59.10.
+		 * ⚑ En un grupo, sólo debajo de la barra de título: encima, el mismo
+		 *   evento renombra el grupo (`canvasY - y <= titleHeight`), y eso se
+		 *   queda. `node-double-click` (renombrar un nodo) ni se toca.
+		 * ⚑ El Tab con Tab Search = ComfyUI despacha este mismo evento: lleva
+		 *   `__imissNukeTabTriggered` y pasa.
+		 * ⚑ Se lee config en cada evento: el toggle no reinstala nada. */
+		static setupDblClickBlock() {
+			if (ImissNukeManager._dblBlock) return;
+			ImissNukeManager._dblBlock = (e) => {
+				try {
+					const cfg = window.__imissNukeConfig;
+					if (!cfg || cfg.masterEnabled === false || cfg.blockDblClickSearch !== true) return;
+					if (window.__imissNukeTabTriggered || window.__nukeTabTriggered) return;
+					const d = e && e.detail;
+					if (!d) return;
+					const oe = d.originalEvent;
+					if (oe && (oe.__imissNukeTabTriggered || oe.__nukeTabTriggered)) return;
+					if (d.subType === 'group-double-click') {
+						const g = d.group;
+						if (!g || !oe || !g.pos) return;
+						const th = g.titleHeight != null ? g.titleHeight : 24;
+						if ((oe.canvasY - g.pos[1]) <= th) return;   // the title: rename
+					} else if (d.subType !== 'empty-double-click') return;
+					e.stopImmediatePropagation();
+					e.stopPropagation();
+				} catch (err) {}
+			};
+			document.addEventListener('litegraph:canvas', ImissNukeManager._dblBlock, true);
 		}
 
 		// ---- 3C. BLOQUEO / MANEJO DE POPUP AL SOLTAR CABLE AL VACÍO ----
@@ -7808,6 +7849,9 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 		// v2.10.0: the Canvas grid switch
 		grid: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
 		gridOff: '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="2" y1="2" x2="22" y2="22"/>',
+		// v2.11.0: double-click opens the search, or not (beside Tab Search)
+		dblClick: '<path d="M9 9l5 12 1.8-5.2L21 14Z"/><path d="M7.2 2.2L8 5.1M5.1 8l-2.9-.8M14 4.1L12 6M6 12l-1.9 2"/>',
+		dblClickOff: '<path d="M9 9l5 12 1.8-5.2L21 14Z"/><path d="M7.2 2.2L8 5.1M5.1 8l-2.9-.8"/><line x1="2" y1="2" x2="22" y2="22"/>',
 		// v2.7.0: the GIF-on-hover switch beside it
 		image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/>',
 		imageOff: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/><line x1="2" y1="2" x2="22" y2="22"/>',
@@ -8673,7 +8717,7 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 				// v2.7.0 — Jorge: "la opción de usar el original o el nuestro"
 				{ key: 'tabSearch', icon: 'search', label: 'Tab Search', kind: 'cycle',
 					opts: ['imissnuke', 'comfyui'], names: ['ImissNuke', 'ComfyUI'],
-					tip: "Tab opens ImissNuke's menu or ComfyUI's search. Both have the ★." },
+					tip: "Tab opens ComfyUI's search or ImissNuke's menu. Icon: double-click." },
 				{ key: 'blockOutputDropSearch', icon: 'searchOff', label: 'Output Drop', kind: 'toggle',
 					onText: 'Search Blocked', offText: 'Search Opens',
 					tip: 'A wire dropped on empty canvas opens the search, or nothing.' }
@@ -8815,10 +8859,18 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 				const i = r.kind === 'style'
 					? (ImissNukeColorPicker.headerOnly() ? 0 : 1)
 					: Math.max(0, r.opts.indexOf(config[r.key]));
-				return `<button type="button" class="in-b in-cyc" data-in-${r.kind}="${r.key}">`
+				const cyc = `<button type="button" class="in-b in-cyc" data-in-${r.kind}="${r.key}">`
 					+ `<span class="in-cyc-v">${r.names[i]}</span>`
 					+ `<span class="in-dots">${r.opts.map((o, j) => `<i${j === i ? ' class="on"' : ''}></i>`).join('')}</span>`
 					+ inIco('sync', 12) + '</button>';
+				if (r.key !== 'tabSearch') return cyc;
+				// v2.11.0 — beside Tab Search: does a double-click open the search
+				// too (lit) or nothing (slashed). An icon: the folded text is counted
+				const dbl = config.blockDblClickSearch !== true;
+				return `<div class="in-btns">${cyc}`
+					+ `<button type="button" class="in-b in-sq${dbl ? ' on' : ''}" data-in-dbl aria-pressed="${dbl}" aria-label="Double-click search"`
+					+ ` data-in-tip="${dbl ? 'Double-click opens the search. Click to block it' : 'Double-click opens nothing. Click to allow the search'}">`
+					+ `${inIco(dbl ? 'dblClick' : 'dblClickOff', 13)}</button></div>`;
 			}
 			const v = !!config[r.key];
 			const txt = r.kind === 'master'
@@ -8968,6 +9020,8 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 					ImissNukeUI.changed('canvasTone');
 				};
 			});
+			const db = $('[data-in-dbl]');
+			if (db) db.onclick = () => { config.blockDblClickSearch = config.blockDblClickSearch !== true; ImissNukeUI.changed('blockDblClickSearch'); };
 			const gr = $('[data-in-grid]');
 			if (gr) gr.onclick = () => { config.canvasGrid = config.canvasGrid === false; ImissNukeUI.changed('canvasGrid'); };
 			const lvl = $('[data-in-level]');
