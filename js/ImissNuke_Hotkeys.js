@@ -104,6 +104,8 @@
 		canvasTone: 'off',             // 'off' (the ComfyUI theme) | 'graphite' | 'slate' | 'plum'
 		canvasLevel: 35,               // 0..100, how light the tone is (35 ≈ ComfyUI's own dark)
 		canvasGrid: true,              // false: no grid, a plain canvas (any tone, Off too)
+		titleLook: 'off',              // node names: 'off' | 'bold' | 'big' | 'plate' (amber, above the node)
+		titleNodes: 'io',              // which nodes take it: 'io' (Load / Save, OCIO, VHS) | 'all'
 		// v2.10.0 — Jorge: "tab search comfyui por default"
 		tabSearch: 'comfyui',          // what Tab opens: 'comfyui' (its search, with the ★) | 'imissnuke' (ImissNukeTabMenu)
 		blockDblClickSearch: false,    // true = a double-click on empty canvas (or a group's body) opens nothing
@@ -1582,6 +1584,7 @@
 			ImissNukeUI.init();
 			ImissNukeUI.updateTopBarState();
 			IN_CANVAS.boot();
+			try { IN_TITLES.boot(); } catch (e) { console.warn('[ImissNuke] titles:', e); }
 			if (window.NukePipeRenderer) window.NukePipeRenderer.init(typeof app !== 'undefined' ? app.canvas : null);
 			NukeBackdropManager.init();
 			ImissNukeManager.setupAutoConnectOnAdd();
@@ -7851,6 +7854,10 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 		gridOff: '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="2" y1="2" x2="22" y2="22"/>',
 		// v2.11.0: double-click opens the search, or not (beside Tab Search)
 		dblClick: '<path d="M9 9l5 12 1.8-5.2L21 14Z"/><path d="M7.2 2.2L8 5.1M5.1 8l-2.9-.8M14 4.1L12 6M6 12l-1.9 2"/>',
+		// v2.12.0: Titles, and which nodes take it
+		title: '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
+		nodesIO: '<rect x="8" y="6" width="8" height="12" rx="1.5"/><path d="M2 12h6M5 9l3 3-3 3M16 12h6M19 9l3 3-3 3"/>',
+		nodesAll: '<rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="4" width="7" height="6" rx="1"/><rect x="3" y="14" width="7" height="6" rx="1"/><rect x="14" y="14" width="7" height="6" rx="1"/>',
 		dblClickOff: '<path d="M9 9l5 12 1.8-5.2L21 14Z"/><path d="M7.2 2.2L8 5.1M5.1 8l-2.9-.8"/><line x1="2" y1="2" x2="22" y2="22"/>',
 		// v2.7.0: the GIF-on-hover switch beside it
 		image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/>',
@@ -8265,6 +8272,151 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 	};
 
 	/* =====================================================================
+	 * TITLES — el nombre del nodo más grande (v2.12.0, 2026-11-28)
+	 * Jorge: "me gustan las tres pero … quiero que sea un feature de imissnuke
+	 * y puedas escoger eso … y que puedas escoger si todos los nodos o solo
+	 * los input output nodes .. tipo load images o ocio read o ocio write o
+	 * save video etc". Sale de la maqueta de ComfyBuilder
+	 * (dev_tools/mock_title_look_9243.js), que medía 1.59.
+	 *   Bold 15 px / 700 · Big 17 px / 800 · Plate: el título igual, y el
+	 *   nombre en ámbar ARRIBA del nodo: 15 px de pantalla como mínimo,
+	 *   nunca más ancho que el nodo.
+	 * ⚑ Canvas: `drawTitleText` llama `onDrawTitleText` y entonces no pinta
+	 *   el suyo. Un accessor en LGraphNode.prototype devuelve el nuestro sólo
+	 *   para los nodos que tocan (si no, undefined: el de ComfyUI), y guarda
+	 *   el que alguien le ponga a un nodo. La placa se pinta después de
+	 *   drawNode, con el ctx ya en el nodo. Todo se lee al dibujar: cambiar
+	 *   el setting no pide recargar.
+	 * ⚑ Vue Nodes: el título es HTML (`[data-testid="node-title"]`); una hoja
+	 *   de estilo por id, rehecha cada 300 ms sólo si cambió.
+	 * ⚑ ComfyUI-OCIO pinta `sRGB → ACEScg [exr]` a la derecha de la cabecera
+	 *   en canvas: en sus nodos el nombre se corta 112 px antes.
+	 * ⚑ Sigue al master: ImissNuke off = los títulos de ComfyUI.
+	 * ===================================================================== */
+	const IN_TITLES = {
+		spec: { bold: { px: 15, w: 700 }, big: { px: 17, w: 800 } },
+		font: 'Inter, Arial, sans-serif',
+		plate: '#EBB54F',
+		// the input / output nodes. More from the console or another extension:
+		//   window.__imissNukeTitleIO = ['MyLoader', /^MyPack_Save/]
+		io: [/^(Load|Save)[A-Z0-9]/, /^OCIO(Read|Write)$/, /^VHS_(Load|VideoCombine)/],
+		look() { return config.masterEnabled === false ? 'off' : (config.titleLook || 'off'); },
+		isIO(n) {
+			const t = String((n && (n.comfyClass || n.type)) || '');
+			const m = (p) => (p instanceof RegExp ? p.test(t) : p === t);
+			if (this.io.some(m)) return true;
+			const extra = window.__imissNukeTitleIO;
+			return Array.isArray(extra) && extra.some(m);
+		},
+		wants(n) {
+			if (!n || this.look() === 'off') return false;
+			return config.titleNodes === 'all' || this.isIO(n);
+		},
+		fit(ctx, t, w) {
+			if (ctx.measureText(t).width <= w) return t;
+			while (t.length > 1 && ctx.measureText(t + '\u2026').width > w) t = t.slice(0, -1);
+			return t + '\u2026';
+		},
+		// the plate's size: 22 px, bigger as you zoom out (15 px on screen at
+		// least), never wider than its node
+		platePx(ctx, t, w, scale) {
+			ctx.font = `800 100px ${this.font}`;
+			const fitPx = 100 * (w - 4) / Math.max(1, ctx.measureText(t).width);
+			return Math.min(Math.max(22, 15 / (scale || 1)), fitPx);
+		},
+		// `this` is the node (it stands in for onDrawTitleText)
+		drawTitle(ctx, th, size) {
+			const s = IN_TITLES.spec[IN_TITLES.look()];
+			if (!s) return;
+			const sel = !!(this.is_selected || (app.canvas && app.canvas.selected_nodes && app.canvas.selected_nodes[this.id]));
+			const ocio = /^OCIO/.test(String(this.comfyClass || this.type || ''));
+			ctx.save();
+			ctx.font = `${s.w} ${s.px}px ${IN_TITLES.font}`;
+			ctx.textAlign = 'left';
+			ctx.textBaseline = 'middle';
+			ctx.fillStyle = sel ? '#ffffff' : '#f0f0f0';
+			ctx.fillText(IN_TITLES.fit(ctx, String(this.getTitle() || ''), size[0] - th * 1.4 - (ocio ? 112 : 0)), th, -th / 2 + 1);
+			ctx.restore();
+		},
+		drawPlate(node, ctx, canvas) {
+			const th = (window.LiteGraph && LiteGraph.NODE_TITLE_HEIGHT) || 30;
+			const t = String(node.getTitle() || '');
+			if (!t) return;
+			ctx.save();
+			const px = this.platePx(ctx, t, node.size[0], canvas && canvas.ds && canvas.ds.scale);
+			ctx.font = `800 ${px}px ${this.font}`;
+			ctx.textAlign = 'left';
+			ctx.textBaseline = 'bottom';
+			ctx.fillStyle = this.plate;
+			ctx.fillText(t, 2, -th - 6);
+			ctx.restore();
+		},
+		// Vue Nodes: one rule per node that takes the look
+		tick() {
+			if (!this._sheet || !this._sheet.isConnected) {
+				this._sheet = document.createElement('style');
+				this._sheet.id = 'imissnuke-titles';
+				document.head.appendChild(this._sheet);
+				this._last = '';
+			}
+			const L = this.look();
+			let css = '';
+			if (L !== 'off' && typeof app !== 'undefined' && document.querySelector('.lg-node')) {
+				const g = (app.canvas && app.canvas.graph) || app.graph;
+				const scale = (app.canvas && app.canvas.ds && app.canvas.ds.scale) || 1;
+				const q = (v) => String(v).replace(/["\\]/g, '\\$&').replace(/[\r\n]+/g, ' ');
+				const s = this.spec[L];
+				for (const n of (g && g._nodes) || []) {
+					if (!this.wants(n)) continue;
+					const at = `.lg-node[data-node-id="${q(n.id)}"]`;
+					if (s) {
+						css += `${at} [data-testid="node-title"]{font-size:${s.px}px;font-weight:${s.w};line-height:1.2;color:#f0f0f0}`
+							+ `${at} .lg-node-header{padding-top:5px;padding-bottom:5px}`;
+					} else if (L === 'plate') {
+						const raw = String(n.title || '');
+						if (!raw) continue;
+						this._meas = this._meas || document.createElement('canvas').getContext('2d');
+						const w = (n.size && n.size[0] > 60 ? n.size[0] : 350) - 6;
+						const px = this.platePx(this._meas, raw, w, scale);
+						css += `${at}::before{content:"${q(raw)}";position:absolute;left:4px;bottom:calc(100% + 8px);`
+							+ `font:800 ${px.toFixed(1)}px/1.1 ${this.font};color:${this.plate};white-space:nowrap;pointer-events:none}`;
+					}
+				}
+			}
+			if (css !== this._last) { this._sheet.textContent = css; this._last = css; }
+		},
+		boot() {
+			if (this._boot) return;
+			const N = window.LGraphNode || (window.LiteGraph && LiteGraph.LGraphNode);
+			const C = typeof LGraphCanvas !== 'undefined' ? LGraphCanvas : null;
+			if (!N || !C) return;
+			this._boot = true;
+			try {
+				Object.defineProperty(N.prototype, 'onDrawTitleText', {
+					configurable: true,
+					get() {
+						return IN_TITLES.spec[IN_TITLES.look()] && IN_TITLES.wants(this) ? IN_TITLES.drawTitle : this.__inOwnTitle;
+					},
+					set(v) { this.__inOwnTitle = v; }
+				});
+			} catch (e) { console.warn('[ImissNuke] titles (canvas):', e); }
+			const draw = C.prototype.drawNode;
+			if (draw && !draw.__inTitles) {
+				C.prototype.drawNode = function (node, ctx) {
+					const r = draw.apply(this, arguments);
+					try {
+						if (IN_TITLES.look() === 'plate' && !(window.LiteGraph && LiteGraph.vueNodesMode)
+							&& !(node.flags && node.flags.collapsed) && IN_TITLES.wants(node)) IN_TITLES.drawPlate(node, ctx, this);
+					} catch (e) {}
+					return r;
+				};
+				C.prototype.drawNode.__inTitles = true;
+			}
+			setInterval(() => { try { IN_TITLES.tick(); } catch (e) {} }, 300);
+		}
+	};
+
+	/* =====================================================================
 	 * GIFS — un GIF por tecla (2.6, 2026-11-15)
 	 *
 	 * Jorge: "la misma idea de hotbox de cada uno de los hot keys con su gif
@@ -8495,6 +8647,7 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 		static refreshCanvas() {
 			if (typeof app === 'undefined' || !app.canvas) return;
 			IN_CANVAS.apply();
+			try { IN_TITLES.tick(); } catch (e) {}
 			try {
 				app.canvas.dirty_bgcanvas = true;
 				app.canvas.dirty_canvas = true;
@@ -8710,6 +8863,10 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 				{ key: 'nodeColorStyle', icon: 'nodeHead', label: 'Node Color', kind: 'style',
 					opts: ['header', 'full'], names: ['Header Only', 'Full'],
 					tip: 'Colored title over a dark body, or the whole node. Moves this graph.' },
+				// v2.12.0 — Jorge: "que sea un feature de imissnuke y puedas escoger"
+				{ key: 'titleLook', icon: 'title', label: 'Titles', kind: 'cycle',
+					opts: ['off', 'bold', 'big', 'plate'], names: ['Off', 'Bold', 'Big', 'Plate'],
+					tip: 'Node names bold, big, or on a plate above. Icon: all or Load/Save.' },
 				{ key: 'canvasTone', icon: 'canvasBg', label: 'Canvas', kind: 'canvas',
 					tip: 'Graphite, Slate or Plum, how light, and the grid. Off: ComfyUI theme.' },
 				{ key: 'nukeGroupsEnabled', icon: 'group', label: 'Backdrops', kind: 'toggle',
@@ -8863,6 +9020,14 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 					+ `<span class="in-cyc-v">${r.names[i]}</span>`
 					+ `<span class="in-dots">${r.opts.map((o, j) => `<i${j === i ? ' class="on"' : ''}></i>`).join('')}</span>`
 					+ inIco('sync', 12) + '</button>';
+				if (r.key === 'titleLook') {
+					// v2.12.0 — beside Titles: every node, or only the Load / Save ones
+					const io = config.titleNodes !== 'all';
+					return `<div class="in-btns">${cyc}`
+						+ `<button type="button" class="in-b in-sq" data-in-tscope aria-pressed="${io}" aria-label="Which nodes"`
+						+ ` data-in-tip="${io ? 'Only Load / Save nodes (OCIO, VHS too). Click for every node' : 'Every node. Click for only the Load / Save nodes'}">`
+						+ `${inIco(io ? 'nodesIO' : 'nodesAll', 13)}</button></div>`;
+				}
 				if (r.key !== 'tabSearch') return cyc;
 				// v2.11.0 — beside Tab Search: does a double-click open the search
 				// too (lit) or nothing (slashed). An icon: the folded text is counted
@@ -9020,6 +9185,8 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 					ImissNukeUI.changed('canvasTone');
 				};
 			});
+			const ts = $('[data-in-tscope]');
+			if (ts) ts.onclick = () => { config.titleNodes = config.titleNodes === 'all' ? 'io' : 'all'; ImissNukeUI.changed('titleNodes'); };
 			const db = $('[data-in-dbl]');
 			if (db) db.onclick = () => { config.blockDblClickSearch = config.blockDblClickSearch !== true; ImissNukeUI.changed('blockDblClickSearch'); };
 			const gr = $('[data-in-grid]');

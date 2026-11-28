@@ -115,6 +115,8 @@ them to ImissNuke as `window.__imissNukeGifs = { <key>: address }`. `python tool
 
 **D Key** Bypass or Mute · **Nuke Pipes** straight wires with 45° bends · **Wire Color** type colors or all black ·
 **Node Color** a colored header over a dark body, or the whole node (switching moves the colored nodes of the open graph too) ·
+**Titles** node names in Bold, Big, or on an amber Plate above the node, for every node or only the Load / Save ones
+(Load Image, Save Video, OCIO Read / Write, VHS Load Video / Video Combine…; add more with `window.__imissNukeTitleIO = ['MyNode']`) ·
 **Canvas** the graph background in Graphite, Slate or Plum, with a slider for how light (Off keeps the ComfyUI theme), and a button that turns the grid off for a plain canvas ·
 **Backdrops** groups drawn as Nuke backdrops · **Tab Search** what Tab opens: ComfyUI's search (the default) or ImissNuke's menu, both with the
 stars; the icon beside it stops a double-click on empty canvas from opening the search · **Output Drop** what a wire dropped on empty canvas does.
