@@ -104,8 +104,9 @@
 		canvasTone: 'off',             // 'off' (the ComfyUI theme) | 'graphite' | 'slate' | 'plum'
 		canvasLevel: 35,               // 0..100, how light the tone is (35 ≈ ComfyUI's own dark)
 		canvasGrid: true,              // false: no grid, a plain canvas (any tone, Off too)
-		titleLook: 'off',              // node names: 'off' | 'bold' | 'big' | 'plate' (amber, above the node)
+		titleLook: 'off',              // node names: 'off' | 'bold' | 'big' | 'plate' (amber, above, the file under it) | 'file' (the file alone)
 		titleNodes: 'io',              // which nodes take it: 'io' (Load / Save, OCIO, VHS) | 'all'
+		titleFullPath: false,          // the plate's file: false = its last name (HODT_) | true = the whole path
 		// v2.10.0 — Jorge: "tab search comfyui por default"
 		tabSearch: 'comfyui',          // what Tab opens: 'comfyui' (its search, with the ★) | 'imissnuke' (ImissNukeTabMenu)
 		blockDblClickSearch: false,    // true = a double-click on empty canvas (or a group's body) opens nothing
@@ -7856,6 +7857,8 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 		dblClick: '<path d="M9 9l5 12 1.8-5.2L21 14Z"/><path d="M7.2 2.2L8 5.1M5.1 8l-2.9-.8M14 4.1L12 6M6 12l-1.9 2"/>',
 		// v2.12.0: Titles, and which nodes take it
 		title: '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
+		pathLast: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+		pathFull: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M7 13h10"/>',
 		nodesIO: '<rect x="8" y="6" width="8" height="12" rx="1.5"/><path d="M2 12h6M5 9l3 3-3 3M16 12h6M19 9l3 3-3 3"/>',
 		nodesAll: '<rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="4" width="7" height="6" rx="1"/><rect x="3" y="14" width="7" height="6" rx="1"/><rect x="14" y="14" width="7" height="6" rx="1"/>',
 		dblClickOff: '<path d="M9 9l5 12 1.8-5.2L21 14Z"/><path d="M7.2 2.2L8 5.1M5.1 8l-2.9-.8"/><line x1="2" y1="2" x2="22" y2="22"/>',
@@ -8292,6 +8295,14 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 	 * ⚑ ComfyUI-OCIO pinta `sRGB → ACEScg [exr]` a la derecha de la cabecera
 	 *   en canvas: en sus nodos el nombre se corta 112 px antes.
 	 * ⚑ Sigue al master: ImissNuke off = los títulos de ComfyUI.
+	 * ⚑ v2.13.0 — Jorge: "no agregaste el file name … para las salidas …
+	 *   igual con el nombre del input … que puedas escoger solo ver eso en
+	 *   lugar del nombre del nodo". Plate lleva el archivo debajo, chico
+	 *   (como el Read / Write de Nuke); File pone SÓLO el archivo, grande, en
+	 *   lugar del nombre (sin archivo, el nombre). El archivo es el primer
+	 *   widget de `files` con texto: filename_prefix, filename, source (OCIO
+	 *   Read), image, video… Si no cabe, se corta por el principio: lo que
+	 *   importa es el final.
 	 * ===================================================================== */
 	const IN_TITLES = {
 		spec: { bold: { px: 15, w: 700 }, big: { px: 17, w: 800 } },
@@ -8317,12 +8328,71 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 			while (t.length > 1 && ctx.measureText(t + '\u2026').width > w) t = t.slice(0, -1);
 			return t + '\u2026';
 		},
+		// a path keeps its end: '\u2026/070/HODT_'
+		fitStart(ctx, t, w) {
+			if (ctx.measureText(t).width <= w) return t;
+			while (t.length > 1 && ctx.measureText('\u2026' + t).width > w) t = t.slice(1);
+			return '\u2026' + t;
+		},
+		// the widget that holds the node's file: outputs first, then inputs
+		files: ['filename_prefix', 'filename', 'source', 'image', 'video', 'audio', 'file', 'path', 'file_path', 'filepath', 'video_path'],
+		fileOf(n) {
+			const ws = (n && n.widgets) || [];
+			for (const k of this.files) {
+				const w = ws.find(x => x && x.name === k);
+				const v = w && w.value;
+				if (typeof v === 'string' && v.trim()) return v.trim().replace(/[\r\n]+/g, ' ');
+			}
+			return '';
+		},
+		// Jorge: "que solo te dé el último nombre … HODT_ sin el /asdfas/…
+		// y por default": the last part of the path ('HODT/070/HODT_' →
+		// 'HODT_'; a folder 'C:\shot\plates\' → 'plates'), unless the
+		// whole-path icon is on
+		last(v) {
+			const parts = String(v).split(/[\\/]+/).filter(Boolean);
+			return parts.length ? parts[parts.length - 1] : v;
+		},
+		// Jorge: "en el ocio path no funciona el path option … y ponerle un
+		// cap para que el path si es muy largo no se vaya hasta el infinito".
+		// The whole path takes the node's folder widget too (OCIO Write's
+		// output_folder + filename), and keeps at most its last 60 characters.
+		dirs: ['output_folder', 'output_dir', 'output_path', 'directory', 'folder'],
+		dirOf(n) {
+			const ws = (n && n.widgets) || [];
+			for (const k of this.dirs) {
+				const w = ws.find(x => x && x.name === k);
+				if (w && typeof w.value === 'string' && w.value.trim()) return w.value.trim();
+			}
+			return '';
+		},
+		capLen: 60,
+		path(n, file) {
+			if (config.titleFullPath !== true) return this.last(file);
+			const d = this.dirOf(n);
+			const p = d ? d.replace(/[\\/]+$/, '') + '/' + file : file;
+			return p.length > this.capLen ? '…' + p.slice(-(this.capLen - 1)) : p;
+		},
+		// what the plate says: [big amber line, small line under it]
+		plateLines(n) {
+			const name = String((n.getTitle ? n.getTitle() : n.title) || '');
+			const raw = this.fileOf(n);
+			const file = raw ? this.path(n, raw) : '';
+			return this.look() === 'file' ? [file || name, ''] : [name, file];
+		},
+		subPx(px, scale) { return Math.min(px * 0.75, Math.max(13, 11 / (scale || 1))); },
 		// the plate's size: 22 px, bigger as you zoom out (15 px on screen at
 		// least), never wider than its node
 		platePx(ctx, t, w, scale) {
 			ctx.font = `800 100px ${this.font}`;
-			const fitPx = 100 * (w - 4) / Math.max(1, ctx.measureText(t).width);
-			return Math.min(Math.max(22, 15 / (scale || 1)), fitPx);
+			const fitPx = 100 * (w - 8) / Math.max(1, ctx.measureText(t).width);
+			let px = Math.min(Math.max(22, 15 / (scale || 1)), fitPx);
+			// text does not scale exactly with its size: measure again at the size itself
+			ctx.font = `800 ${px}px ${this.font}`;
+			const real = ctx.measureText(t).width;
+			if (real > w - 8) px *= (w - 8) / real;
+			// File: a long path is cut from the start, not shrunk to nothing
+			return this.look() === 'file' ? Math.max(px, 14, 12 / (scale || 1)) : px;
 		},
 		// `this` is the node (it stands in for onDrawTitleText)
 		drawTitle(ctx, th, size) {
@@ -8340,15 +8410,25 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 		},
 		drawPlate(node, ctx, canvas) {
 			const th = (window.LiteGraph && LiteGraph.NODE_TITLE_HEIGHT) || 30;
-			const t = String(node.getTitle() || '');
+			const [t, sub] = this.plateLines(node);
 			if (!t) return;
+			const scale = canvas && canvas.ds && canvas.ds.scale;
+			const w = node.size[0];
 			ctx.save();
-			const px = this.platePx(ctx, t, node.size[0], canvas && canvas.ds && canvas.ds.scale);
-			ctx.font = `800 ${px}px ${this.font}`;
 			ctx.textAlign = 'left';
 			ctx.textBaseline = 'bottom';
+			let y = -th - 6;
+			const px = this.platePx(ctx, t, w, scale);
+			if (sub) {
+				const sp = this.subPx(px, scale);
+				ctx.font = `600 ${sp}px ${this.font}`;
+				ctx.fillStyle = '#cfcfcf';
+				ctx.fillText(this.fitStart(ctx, sub, w - 4), 2, y);
+				y -= sp * 1.2 + 2;
+			}
+			ctx.font = `800 ${px}px ${this.font}`;
 			ctx.fillStyle = this.plate;
-			ctx.fillText(t, 2, -th - 6);
+			ctx.fillText(this.look() === 'file' ? this.fitStart(ctx, t, w - 4) : t, 2, y);
 			ctx.restore();
 		},
 		// Vue Nodes: one rule per node that takes the look
@@ -8372,13 +8452,23 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 					if (s) {
 						css += `${at} [data-testid="node-title"]{font-size:${s.px}px;font-weight:${s.w};line-height:1.2;color:#f0f0f0}`
 							+ `${at} .lg-node-header{padding-top:5px;padding-bottom:5px}`;
-					} else if (L === 'plate') {
-						const raw = String(n.title || '');
+					} else if (L === 'plate' || L === 'file') {
+						let [raw, sub] = this.plateLines(n);
 						if (!raw) continue;
-						this._meas = this._meas || document.createElement('canvas').getContext('2d');
+						const m = this._meas = this._meas || document.createElement('canvas').getContext('2d');
 						const w = (n.size && n.size[0] > 60 ? n.size[0] : 350) - 6;
-						const px = this.platePx(this._meas, raw, w, scale);
-						css += `${at}::before{content:"${q(raw)}";position:absolute;left:4px;bottom:calc(100% + 8px);`
+						const px = this.platePx(m, raw, w, scale);
+						let lift = 0;
+						if (sub) {
+							const sp = this.subPx(px, scale);
+							m.font = `600 ${sp}px ${this.font}`;
+							sub = this.fitStart(m, sub, w - 4);
+							lift = sp * 1.2 + 2;
+							css += `${at}::after{content:"${q(sub)}";position:absolute;left:4px;bottom:calc(100% + 6px);`
+								+ `font:600 ${sp.toFixed(1)}px/1.2 ${this.font};color:#cfcfcf;white-space:nowrap;pointer-events:none}`;
+						}
+						if (L === 'file') { m.font = `800 ${px}px ${this.font}`; raw = this.fitStart(m, raw, w - 4); }
+						css += `${at}::before{content:"${q(raw)}";position:absolute;left:4px;bottom:calc(100% + ${(8 + lift).toFixed(1)}px);`
 							+ `font:800 ${px.toFixed(1)}px/1.1 ${this.font};color:${this.plate};white-space:nowrap;pointer-events:none}`;
 					}
 				}
@@ -8405,7 +8495,8 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 				C.prototype.drawNode = function (node, ctx) {
 					const r = draw.apply(this, arguments);
 					try {
-						if (IN_TITLES.look() === 'plate' && !(window.LiteGraph && LiteGraph.vueNodesMode)
+						const L = IN_TITLES.look();
+						if ((L === 'plate' || L === 'file') && !(window.LiteGraph && LiteGraph.vueNodesMode)
 							&& !(node.flags && node.flags.collapsed) && IN_TITLES.wants(node)) IN_TITLES.drawPlate(node, ctx, this);
 					} catch (e) {}
 					return r;
@@ -8865,8 +8956,8 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 					tip: 'Colored title over a dark body, or the whole node. Moves this graph.' },
 				// v2.12.0 — Jorge: "que sea un feature de imissnuke y puedas escoger"
 				{ key: 'titleLook', icon: 'title', label: 'Titles', kind: 'cycle',
-					opts: ['off', 'bold', 'big', 'plate'], names: ['Off', 'Bold', 'Big', 'Plate'],
-					tip: 'Node names bold, big, or on a plate above. Icon: all or Load/Save.' },
+					opts: ['off', 'bold', 'big', 'plate', 'file'], names: ['Off', 'Bold', 'Big', 'Plate', 'File'],
+					tip: 'Names bold, big, on a plate with the file, or the file. Icon: nodes.' },
 				{ key: 'canvasTone', icon: 'canvasBg', label: 'Canvas', kind: 'canvas',
 					tip: 'Graphite, Slate or Plum, how light, and the grid. Off: ComfyUI theme.' },
 				{ key: 'nukeGroupsEnabled', icon: 'group', label: 'Backdrops', kind: 'toggle',
@@ -9026,7 +9117,11 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 					return `<div class="in-btns">${cyc}`
 						+ `<button type="button" class="in-b in-sq" data-in-tscope aria-pressed="${io}" aria-label="Which nodes"`
 						+ ` data-in-tip="${io ? 'Only Load / Save nodes (OCIO, VHS too). Click for every node' : 'Every node. Click for only the Load / Save nodes'}">`
-						+ `${inIco(io ? 'nodesIO' : 'nodesAll', 13)}</button></div>`;
+						+ `${inIco(io ? 'nodesIO' : 'nodesAll', 13)}</button>`
+						// v2.13.0 — the file: its last name (the default) or the whole path
+						+ `<button type="button" class="in-b in-sq" data-in-tpath aria-pressed="${config.titleFullPath === true}" aria-label="Whole path"`
+						+ ` data-in-tip="${config.titleFullPath === true ? 'The whole path. Click for only its last name' : 'Only the last name of the path (HODT_). Click for the whole path'}">`
+						+ `${inIco(config.titleFullPath === true ? 'pathFull' : 'pathLast', 13)}</button></div>`;
 				}
 				if (r.key !== 'tabSearch') return cyc;
 				// v2.11.0 — beside Tab Search: does a double-click open the search
@@ -9185,6 +9280,8 @@ li[role="option"] > .in-cs-star{position:absolute;right:8px;top:50%;margin:-13px
 					ImissNukeUI.changed('canvasTone');
 				};
 			});
+			const tp = $('[data-in-tpath]');
+			if (tp) tp.onclick = () => { config.titleFullPath = config.titleFullPath !== true; ImissNukeUI.changed('titleFullPath'); };
 			const ts = $('[data-in-tscope]');
 			if (ts) ts.onclick = () => { config.titleNodes = config.titleNodes === 'all' ? 'io' : 'all'; ImissNukeUI.changed('titleNodes'); };
 			const db = $('[data-in-dbl]');
